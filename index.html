@@ -61,6 +61,8 @@ a{color:var(--accent)}
 </style>
 </head>
 <body>
+<div id="jump"><button class="sub hide" id="jSel">選択中の店に戻る</button><button class="hide" id="jTop">↑ 一番上へ</button></div>
+
 
 <!-- ログイン -->
 <section id="vLogin" class="hide" style="min-height:100vh;display:grid;place-items:center;padding:20px;background:#141b28">
@@ -140,6 +142,10 @@ header.top{background:#141b28;color:#fff;padding:10px 20px;display:flex;flex-wra
 .split{display:flex;gap:14px;align-items:flex-start}
 .listbox{flex:1 1 auto;overflow:hidden}
 .detail{flex:0 0 430px;position:sticky;top:10px;max-height:calc(100vh - 20px);overflow-y:auto}
+#jump{position:fixed;left:18px;bottom:18px;z-index:40;display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+#jump button{border:0;border-radius:999px;padding:11px 16px;font-weight:800;font-size:13px;color:#fff;background:#18202e;box-shadow:0 6px 18px rgba(0,0,0,.22);cursor:pointer}
+#jump button.sub{background:#fff;color:#18202e;border:1px solid var(--line)}
+#jump button.hide{display:none}
 .rowsel{background:#fff8e1!important}
 tr.dim td{opacity:.5}
 .st-tag{font-size:11px;font-weight:800;border-radius:6px;padding:3px 8px;white-space:nowrap}
@@ -209,7 +215,7 @@ if (!window.supabase || !CFG.SUPABASE_URL.startsWith('https://') || CFG.SUPABASE
 }
 const sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
 
-let ME = null, ORG = null, MEMBERS = {}, LISTS = [], CUR = 'zenkoku';
+let ME = null, ORG = null, MEMBERS = {}, LISTS = [], CUR = (localStorage.getItem('cur_list') || 'zenkoku');
 const isMgr = () => ME && ME.role !== 'sales';
 const isMaster = () => ME && ME.role === 'master';
 const mname = id => MEMBERS[id] ? MEMBERS[id].name : '';
@@ -379,9 +385,10 @@ async function viewCall() {
   $('views').innerHTML = '<div class="wrap">'
     + '<div class="kpis" id="kp"></div>'
     + '<div class="filters">'
+    + (LISTS.length > 1 ? '<label class="sel">リスト<select id="fList">' + LISTS.map(l => '<option value="' + esc(l.id) + '">' + esc(l.name) + '（' + Number(l.row_count).toLocaleString() + '）</option>').join('') + '</select></label>' : '')
     + '<label class="sel">都道府県<select id="fPref"></select></label>'
     + '<label class="sel">市区町村<select id="fCity"><option value="">すべて</option></select></label>'
-    + '<span class="seg" id="fP">' + ['', 'P1', 'P2', 'P3', 'P4'].map(p => '<button data-p="' + p + '">' + (p || '全部') + '</button>').join('') + '</span>'
+    + '<span class="seg" id="fP"></span>'
     + '<label class="search">' + SEARCH_SVG + '<input id="fQ" type="search" placeholder="店名・住所・電話番号で検索"></label>'
     + '<button class="chip" data-f="fresh">未架電・かけられる店</button>'
     + '<button class="chip" data-f="noUe">Uber Eats 未導入</button>'
@@ -393,7 +400,12 @@ async function viewCall() {
     + '<aside class="detail card" id="detail"><div class="muted" style="padding:30px 16px;text-align:center">左の一覧から店舗を選んでください</div></aside></div>'
     + '</div>';
   $('fQ').value = F.q;
-  document.querySelectorAll('#fP button').forEach(b => { b.classList.toggle('on', b.dataset.p === F.p); b.onclick = () => { F.p = b.dataset.p; saveF(); paintSeg(); reload(); }; });
+  if ($('fList')) { $('fList').value = CUR; $('fList').onchange = e => { CUR = e.target.value; localStorage.setItem('cur_list', CUR); F.p = ''; F.city = ''; saveF(); subscribe(); viewCall(); }; }
+  rpc('list_priorities', { p_list: CUR }).catch(() => []).then(ps => { const P = ps.map(x => x.priority).filter(Boolean); if (!$('fP')) return;
+    if (F.p && !P.includes(F.p)) { F.p = ''; saveF(); }
+    $('fP').classList.toggle('hide', !P.length);
+    $('fP').innerHTML = [''].concat(P).map(p => '<button data-p="' + esc(p) + '">' + esc(p || '全部') + '</button>').join('');
+    document.querySelectorAll('#fP button').forEach(b => { b.classList.toggle('on', b.dataset.p === F.p); b.onclick = () => { F.p = b.dataset.p; saveF(); paintSeg(); reload(); }; }); });
   document.querySelectorAll('.filters .chip').forEach(c => { c.classList.toggle('on', !!F[c.dataset.f]); c.onclick = () => { F[c.dataset.f] = !F[c.dataset.f]; c.classList.toggle('on', F[c.dataset.f]); saveF(); reload(); }; });
   document.querySelectorAll('#fDial button').forEach(b => { b.classList.toggle('on', b.dataset.m === DIAL); b.onclick = () => { DIAL = b.dataset.m; LS.set('dial_mode', DIAL); document.querySelectorAll('#fDial button').forEach(x => x.classList.toggle('on', x.dataset.m === DIAL)); }; });
   let qT; $('fQ').oninput = e => { clearTimeout(qT); qT = setTimeout(() => { F.q = e.target.value.trim(); saveF(); reload(); }, 350); };
@@ -402,7 +414,7 @@ async function viewCall() {
   const prefs = await rpc('list_prefs', { p_list: CUR }).catch(() => []);
   if (!prefs.length) { $('listHost').innerHTML = '<div class="muted" style="padding:30px;text-align:center">リストがまだありません。マスターが「リスト取込」から登録してください。</div>'; return; }
   if (!prefs.find(p => p.pref === F.pref)) F.pref = (prefs.find(p => p.pref === '東京都') || prefs[0]).pref;
-  $('fPref').innerHTML = prefs.map(p => '<option value="' + esc(p.pref) + '">' + esc(p.pref) + '（' + Number(p.n).toLocaleString() + '）</option>').join('');
+  $('fPref').innerHTML = prefs.map(p => '<option value="' + esc(p.pref) + '">' + esc(p.pref || '都道府県不明') + '（' + Number(p.n).toLocaleString() + '）</option>').join('');
   $('fPref').value = F.pref;
   $('fPref').onchange = async e => { F.pref = e.target.value; F.city = ''; saveF(); await loadCities(); reload(); };
   $('fCity').onchange = e => { F.city = e.target.value; saveF(); reload(); };
@@ -516,6 +528,7 @@ function paintDetail(host, d, inSheet) {
     + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px">'
     + '<div class="gbox"><div class="l">Googleの評価</div><div id="gArea">' + gDetail(d) + '</div></div>'
     + '<div class="gbox"><div class="l">デリバリー導入状況（タップで切替）</div><div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:6px">' + DT('ue', 'Uber Eats') + DT('dm', '出前館') + DT('rn', 'Rocket Now') + DT('mn', 'menu') + '</div></div></div>'
+    + (d.ext_info ? '<div class="gbox"><div class="l">リストの情報</div><div style="white-space:pre-line;font-size:13px;line-height:1.6;margin-top:4px">' + esc(d.ext_info) + '</div></div>' : '')
     + '<button class="callbtn" data-act="tel"' + (telOff ? ' disabled' : '') + '>' + PHONE_SVG + '<span class="num" style="font-size:22px">' + esc(fmtTel(d.phone)) + '</span><span style="font-size:12px;opacity:.85">' + (DIAL === 'zoom' ? '発信（Zoom）' : '発信') + '</span></button>'
     + '<div><div class="lbl" style="margin-bottom:6px">結果を選ぶ' + (inSheet ? '' : '（キーボード 1〜8 でも入力）') + '</div><div class="rgrid">'
     + RESULTS.map((r, i) => { const on = d.status === r.v && d.status_org === ME.org_id;
@@ -525,7 +538,7 @@ function paintDetail(host, d, inSheet) {
     + '<label class="lbl">オーナー・担当者名<input class="inp" id="nContact" value="' + esc(d.contact_name || '') + '" maxlength="60"' + (noteOff ? ' disabled' : '') + '></label>'
     + '<label class="lbl">再架電日時<input class="inp" type="datetime-local" id="nRecall" value="' + esc(toLocalInput(d.recall_at)) + '"' + (noteOff ? ' disabled' : '') + '></label></div>'
     + calLine
-    + '<label class="lbl">メモ（自社内で共有）<textarea class="inp" id="nMemo" rows="2" style="min-height:56px"' + (noteOff ? ' disabled' : '') + '>' + esc(d.memo || '') + '</textarea></label>'
+    + '<div class="lbl"><span style="display:flex;justify-content:space-between;align-items:center">メモ（自社内で共有）' + (noteOff ? '' : '<button type="button" class="btn sub sm" data-act="tmpl" style="padding:2px 8px;font-size:11px">ひな形の項目を追加</button>') + '</span><textarea class="inp" id="nMemo" rows="8" style="min-height:150px;line-height:1.6"' + (noteOff ? ' disabled' : '') + '>' + esc(noteOff ? (d.memo || '') : memoInit(d)) + '</textarea></div>'
     + '<div><div class="lbl" style="margin-bottom:4px">この店の履歴（自社）</div><div class="hist" id="hist"><div class="muted">読み込み中…</div></div></div>'
     + '</div>';
   host.dataset.id = d.id;
@@ -597,8 +610,21 @@ function goNext(id) {
     else { closeSheet(); openDetailSheet(x); } return; } }
   if (!wide()) closeSheet();
 }
+const DEFAULT_MEMO_TMPL = '携帯番号：\n電気（会社・プラン）：\n電気代（月）：\nガス：\nネット回線・Wi-Fi：\n決済端末：\nデリバリー：\n定休日・つながる時間：\n決裁者：\nその他：';
+const memoTmpl = () => ((ORG && ORG.memo_template) || DEFAULT_MEMO_TMPL).replace(/\r/g, '');
+const memoInit = d => d.memo ? d.memo : memoTmpl();
+const memoNorm = v => (v.replace(/\r/g, '').trim() === memoTmpl().trim()) ? '' : v;
+// 「項目：」だけで中身が空の行を省いた表示用メモ
+const memoShort = m => (m || '').split('\n').filter(l => l.trim() && !/^[^：:]{1,20}[：:]\s*$/.test(l)).join('\n');
+function addTmplLines(ta) {
+  const have = new Set(ta.value.split('\n').map(l => (l.split(/[：:]/)[0] || '').trim()));
+  const miss = memoTmpl().split('\n').filter(l => l.trim() && !have.has((l.split(/[：:]/)[0] || '').trim()));
+  if (!miss.length) { toast('ひな形の項目はすべて入っています'); return; }
+  ta.value = (ta.value.trim() ? ta.value.replace(/\s+$/, '') + '\n' : '') + miss.join('\n');
+  ta.dispatchEvent(new Event('change', { bubbles: true }));
+}
 async function saveNote(d, host) {
-  const memo = host.querySelector('#nMemo').value, contact = host.querySelector('#nContact').value.trim();
+  const memo = memoNorm(host.querySelector('#nMemo').value), contact = host.querySelector('#nContact').value.trim();
   const rv = host.querySelector('#nRecall').value; const recall = rv ? new Date(rv).toISOString() : null;
   const recallChanged = (recall || null) !== (d.recall_at ? new Date(d.recall_at).toISOString() : null);
   if (memo === (d.memo || '') && contact === (d.contact_name || '') && !recallChanged) return;
@@ -616,6 +642,7 @@ document.addEventListener('click', async e => {
   if (t.dataset.act === 'tel') { t.disabled = true; await doCall(d); return; }
   if (t.dataset.r) { await doResult(d, t.dataset.r); return; }
   if (t.dataset.act === 'cal') { calSync(d, true); return; }
+  if (t.dataset.act === 'tmpl') { addTmplLines(host.querySelector('#nMemo')); return; }
   if (t.dataset.dk) { const k = t.dataset.dk, cur = dval(d, k); const nx = cur === 'y' ? 'n' : cur === 'n' ? null : 'y';
     await rpc('set_delivery', { p_store: d.id, p_key: k, p_val: nx }).catch(err => toast(err.message)); await refetch(d.id); }
 });
@@ -676,7 +703,7 @@ function calTemplateUrl(d) {
   const g = x => x.getFullYear() + pad(x.getMonth() + 1) + pad(x.getDate()) + 'T' + pad(x.getHours()) + pad(x.getMinutes()) + '00';
   return 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + enc('【再架電】' + d.name) + '&dates=' + g(s) + '/' + g(e) + '&details=' + enc(calDesc(d)) + '&location=' + enc((d.pref || '') + (d.address || '')) + '&ctz=Asia/Tokyo';
 }
-const calDesc = d => 'TEL: ' + fmtTel(d.phone) + '\n担当者: ' + (d.contact_name || '') + '\n住所: ' + (d.pref || '') + (d.address || '') + '\n前回結果: ' + (d.status || '') + '\nメモ: ' + (d.memo || '') + '\n優先度: ' + (d.priority || '');
+const calDesc = d => 'TEL: ' + fmtTel(d.phone) + '\n担当者: ' + (d.contact_name || '') + '\n住所: ' + (d.pref || '') + (d.address || '') + '\n前回結果: ' + (d.status || '') + '\nメモ:\n' + memoShort(d.memo) + '\n優先度: ' + (d.priority || '');
 async function calSync(d, interactive) {
   if (!d.recall_at) {   // 再架電日時を消した → 自分が登録した予定を削除
     if (d.cal_event_id && d.cal_user === ME.id && calEnabled()) { const tk = await getToken(false);
@@ -704,36 +731,52 @@ async function calSync(d, interactive) {
 
 /* ================= 案件一覧 ================= */
 let LEAD_ITEMS = new Map();
-const LT = { tab: 'recall', scope: 'me', pref: '', q: '' };
+const LT = { tab: 'recall', user: null, org: null, pref: '', q: '', list: '' };
 const LEAD_TABS = [
   ['recall', '再架電', '#1f4fb5'], ['mikomi', '見込', '#06703f'], ['a1', 'アポ（固定費提案OK）', '#6a35c2'], ['a2', 'アポ（固定費未提案）', '#5a2aa8'],
   ['absent', '不在（留守）', '#b26a00'], ['conn', '通電', '#1f6fb5'], ['ng', 'NG', '#c62828'], ['all', 'すべて', '#18202e']
 ];
+let LD_ORGS = [];
 async function viewLeads() {
-  $('views').innerHTML = '<div class="wrap"><div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin-bottom:12px"><div style="flex:1 1 300px"><h1 style="margin:0;font-size:22px" id="ldTitle">案件一覧</h1><div class="muted" style="font-size:13px">自分が結果を付けた店を、結果ごとに取り出せます</div></div>'
-    + (isMgr() ? '<span class="seg" id="ldScope"><button data-s="me">自分</button><button data-s="org">自社全員</button></span>' : '') + '</div>'
+  const M = isMaster(), G = isMgr();
+  if (LT.user === null) LT.user = G ? '' : ME.id;           // 代表・バックヤード・マスターは最初から「全員」
+  if (!G) LT.user = ME.id;
+  if (LT.org === null) LT.org = ME.org_id;
+  if (M && !LD_ORGS.length) { const { data } = await sb.from('orgs').select('id,name,is_master_org').order('created_at'); LD_ORGS = data || []; }
+  const orgSel = M ? '<label class="sel">会社<select id="ldOrg"><option value="">すべての会社</option>' + LD_ORGS.map(o => '<option value="' + o.id + '">' + esc(o.name) + (o.is_master_org ? '（自社）' : '') + '</option>').join('') + '</select></label>' : '';
+  const mems = Object.values(MEMBERS).filter(m => LT.org ? m.org_id === LT.org : true).sort((a, b) => (a.sales_code || '').localeCompare(b.sales_code || ''));
+  const memSel = G ? '<label class="sel">メンバー<select id="ldUser"><option value="">全員</option>' + mems.map(m => '<option value="' + m.id + '">' + esc(m.name) + '（' + esc(m.sales_code || '') + '）' + (m.id === ME.id ? '・自分' : '') + '</option>').join('') + '</select></label>' : '';
+  $('views').innerHTML = '<div class="wrap"><div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin-bottom:12px"><div style="flex:1 1 300px"><h1 style="margin:0;font-size:22px" id="ldTitle">案件一覧</h1><div class="muted" style="font-size:13px">' + (G ? 'メンバーが結果を付けた店を、結果ごと・メンバーごとに取り出せます' : '自分が結果を付けた店を、結果ごとに取り出せます') + '</div></div>'
+    + (G ? '<div class="filters" style="margin:0">' + orgSel + memSel + '</div>' : '') + '</div>'
     + '<div class="kpis" id="ldTabs" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr))"></div>'
-    + '<div class="filters"><label class="sel">都道府県<select id="ldPref"><option value="">すべて</option></select></label><label class="search">' + SEARCH_SVG + '<input id="ldQ" type="search" placeholder="店名・電話番号で検索"></label></div>'
-    + '<div class="card" style="overflow:hidden"><div class="scroll"><table class="tbl" style="min-width:1050px"><thead><tr><th>再架電日時</th><th>結果</th><th>店名</th><th>エリア</th><th>オーナー・担当者</th><th>メモ</th><th>結果を付けた日時</th>' + (LT.scope === 'org' ? '<th>メンバー</th>' : '') + '<th class="r">回数</th><th></th></tr></thead><tbody id="ldRows"></tbody></table></div><div class="muted" id="ldMore" style="padding:10px 12px;font-size:12px"></div></div></div>';
-  if ($('ldScope')) document.querySelectorAll('#ldScope button').forEach(b => { b.classList.toggle('on', b.dataset.s === LT.scope); b.onclick = () => { LT.scope = b.dataset.s; viewLeads(); }; });
-  const prefs = await rpc('list_prefs', { p_list: CUR }).catch(() => []);
+    + '<div class="filters">' + (LISTS.length > 1 ? '<label class="sel">リスト<select id="ldList"><option value="">すべてのリスト</option>' + LISTS.map(l => '<option value="' + esc(l.id) + '">' + esc(l.name) + '</option>').join('') + '</select></label>' : '') + '<label class="sel">都道府県<select id="ldPref"><option value="">すべて</option></select></label><label class="search">' + SEARCH_SVG + '<input id="ldQ" type="search" placeholder="店名・電話番号で検索"></label>'
+    + (G ? '<button class="btn sub sm" id="ldCsv" style="align-self:center">この一覧をCSVで保存</button>' : '') + '</div>'
+    + '<div class="card" style="overflow:hidden"><div class="scroll"><table class="tbl" style="min-width:1100px"><thead><tr><th>再架電日時</th><th>結果</th><th>店名</th><th>エリア</th><th>オーナー・担当者</th><th>メモ</th><th>結果を付けた日時</th>' + (G && !LT.user ? '<th>メンバー</th>' : '') + '<th class="r">回数</th><th></th></tr></thead><tbody id="ldRows"></tbody></table></div><div class="muted" id="ldMore" style="padding:10px 12px;font-size:12px"></div></div></div>';
+  if ($('ldOrg')) { $('ldOrg').value = LT.org || ''; $('ldOrg').onchange = e => { LT.org = e.target.value; LT.user = ''; viewLeads(); }; }
+  if ($('ldUser')) { $('ldUser').value = LT.user || ''; $('ldUser').onchange = e => { LT.user = e.target.value; viewLeads(); }; }
+  if ($('ldList')) { $('ldList').value = LT.list || ''; $('ldList').onchange = e => { LT.list = e.target.value; LT.pref = ''; viewLeads(); }; }
+  if ($('ldCsv')) $('ldCsv').onclick = leadCsv;
+  const prefs = LT.list ? await rpc('list_prefs', { p_list: LT.list }).catch(() => []) : PREFS.map(p => ({ pref: p }));
   $('ldPref').innerHTML = '<option value="">すべて</option>' + prefs.map(p => '<option>' + esc(p.pref) + '</option>').join(''); $('ldPref').value = LT.pref;
   $('ldPref').onchange = e => { LT.pref = e.target.value; leadLoad(); };
   $('ldQ').value = LT.q; let qT; $('ldQ').oninput = e => { clearTimeout(qT); qT = setTimeout(() => { LT.q = e.target.value.trim(); leadLoad(); }, 350); };
   leadCounts(); leadLoad();
 }
 async function leadCounts() {
-  const c = await rpc('lead_counts', { p_scope: LT.scope }).catch(() => null); if (!c || !$('ldTabs')) return;
+  const c = await rpc('lead_counts_by', { p_org: isMaster() ? (LT.org || null) : null, p_user: LT.user || null }).catch(() => null); if (!c || !$('ldTabs')) return;
   const bs = c.by_status || {};
   const N = { recall: c.recall, mikomi: (bs['見込(決済者番号)'] || 0) + (bs['見込(次回アポ)'] || 0), a1: bs['アポ(固定費提案OK)'] || 0, a2: bs['アポ(固定費未提案)'] || 0, absent: bs['不在'] || 0, conn: bs['通電'] || 0, ng: (bs['NG'] || 0) + (bs['禁止'] || 0), all: c.all };
   const SUB = { recall: '今日 ' + c.recall_today + '・期限切れ ' + c.recall_over, mikomi: '決済者番号 ' + (bs['見込(決済者番号)'] || 0) + '・次回アポ ' + (bs['見込(次回アポ)'] || 0) };
-  $('ldTitle').textContent = '案件一覧：今日の再架電は ' + c.recall_today + '件' + (c.recall_over ? '（期限切れ ' + c.recall_over + '件）' : '');
+  const who = !isMgr() ? '' : LT.user ? (mname(LT.user) + 'さんの') : (isMaster() && !LT.org ? '全社の' : '全員の');
+  $('ldTitle').textContent = '案件一覧：' + who + '今日の再架電は ' + c.recall_today + '件' + (c.recall_over ? '（期限切れ ' + c.recall_over + '件）' : '');
   $('ldTabs').innerHTML = LEAD_TABS.map(([k, l, col]) => '<button class="kpi" data-t="' + k + '" style="text-align:left;border:2px solid ' + (LT.tab === k ? '#18202e' : 'var(--line)') + '"><div class="l" style="color:' + col + ';font-weight:800">' + l + '</div><div class="v num">' + (N[k] || 0) + '</div><div class="s">' + (SUB[k] || '') + '</div></button>').join('');
   $('ldTabs').querySelectorAll('[data-t]').forEach(b => b.onclick = () => { LT.tab = b.dataset.t; leadCounts(); leadLoad(); });
 }
-async function leadLoad() {
-  let q = sb.from('store_view').select('*', { count: 'exact' }).eq('list_id', CUR);
-  if (LT.scope === 'me' || !isMgr()) q = q.eq('last_user', ME.id);
+function leadQuery(limit) {
+  let q = sb.from('lead_view').select('*', { count: 'exact' });
+  if (!isMaster()) q = q.eq('note_org', ME.org_id); else if (LT.org) q = q.eq('note_org', LT.org);
+  if (!isMgr()) q = q.eq('last_user', ME.id); else if (LT.user) q = q.eq('last_user', LT.user);
+  if (LT.list) q = q.eq('list_id', LT.list);
   if (LT.pref) q = q.eq('pref', LT.pref);
   const s = LT.q.replace(/[,()%*\\:"'.]/g, ' ').trim();
   if (s) { const dg = s.replace(/[^\d]/g, ''); q = q.or('name.ilike.*' + s + '*' + (dg.length >= 3 ? ',phone.ilike.*' + dg + '*' : '')); }
@@ -743,31 +786,44 @@ async function leadLoad() {
     else if (t === 'absent') q = q.eq('last_status', '不在'); else if (t === 'conn') q = q.eq('last_status', '通電'); else if (t === 'ng') q = q.in('last_status', ['NG', '禁止']);
     else q = q.or('last_status.not.is.null,recall_at.not.is.null');
     q = q.order('last_at', { ascending: false, nullsFirst: false }); }
-  const { data, error, count } = await q.limit(300);
+  return q.limit(limit);
+}
+const orgNameOf = id => (LD_ORGS.find(o => o.id === id) || {}).name || '';
+async function leadLoad() {
+  const { data, error, count } = await leadQuery(300);
   if (!$('ldRows')) return;
   if (error) { $('ldRows').innerHTML = '<tr><td colspan="10">読み込みに失敗しました：' + esc(error.message) + '</td></tr>'; return; }
-  LEAD_ITEMS = new Map(); data.forEach(d => LEAD_ITEMS.set(d.id, d));
-  const now = Date.now(), t0 = dayStart().getTime();
+  LEAD_ITEMS = new Map(); data.forEach(d => LEAD_ITEMS.set(d.id + ':' + d.note_org, d));
+  const now = Date.now(), t0 = dayStart().getTime(), G = isMgr();
   $('ldRows').innerHTML = data.length ? data.map(d => {
+    const mine = d.note_org === ME.org_id;
     let cb = '—', cbn = '', cbc = '#5d6877';
     if (d.recall_at) { const r = ts(d.recall_at); cb = mdhm(d.recall_at);
       if (r < now && (!d.last_at || ts(d.last_at) < r)) { cbn = '期限切れ'; cbc = '#c62828'; }
       else if (r >= t0 && r < t0 + 864e5) { cbn = r - now < 3600e3 && r > now ? 'まもなく' : '今日'; cbc = '#1f4fb5'; }
       else if (r >= t0 + 864e5 && r < t0 + 2 * 864e5) { cbn = '明日'; cbc = '#3c4655'; } }
-    return '<tr data-lid="' + d.id + '" style="cursor:pointer"><td style="white-space:nowrap"><b class="num" style="color:' + cbc + '">' + esc(cb) + '</b><div style="font-size:11px;font-weight:800;color:' + cbc + '">' + cbn + '</div></td>'
+    return '<tr data-lid="' + d.id + ':' + d.note_org + '" style="cursor:' + (mine ? 'pointer' : 'default') + '"><td style="white-space:nowrap"><b class="num" style="color:' + cbc + '">' + esc(cb) + '</b><div style="font-size:11px;font-weight:800;color:' + cbc + '">' + cbn + '</div></td>'
       + '<td><span class="st-tag" style="color:' + (RCOLOR[d.last_status] || '#5d6877') + ';background:#f4f6f9">' + esc(d.last_status || '—') + '</span></td>'
-      + '<td><div style="font-weight:800">' + esc(d.name) + '</div><div class="num muted" style="font-size:12px">' + esc(fmtTel(d.phone)) + '</div></td>'
+      + '<td><div style="font-weight:800">' + esc(d.name) + '</div><div class="num muted" style="font-size:12px">' + esc(fmtTel(d.phone)) + (!LT.list && LISTS.length > 1 ? ' ・ ' + esc((LISTS.find(l => l.id === d.list_id) || {}).name || '') : '') + '</div></td>'
       + '<td style="font-size:12px">' + esc(d.pref + ' ' + d.city) + '</td><td>' + esc(d.contact_name || '') + '</td>'
-      + '<td style="font-size:12px;max-width:280px">' + esc(d.memo || '') + '</td><td class="num muted" style="font-size:12px;white-space:nowrap">' + (d.last_at ? esc(mdhm(d.last_at)) : '') + '</td>'
-      + (LT.scope === 'org' ? '<td style="font-size:12px">' + esc(mname(d.last_user)) + '</td>' : '')
-      + '<td class="r num">' + (d.call_count || 0) + '</td><td><button class="btn sm green" data-ltel="' + d.id + '"' + (blockOf(d) && !isMaster() ? ' disabled' : '') + '>発信</button></td></tr>';
+      + '<td style="font-size:12px;max-width:280px;white-space:pre-line">' + esc(memoShort(d.memo)) + '</td><td class="num muted" style="font-size:12px;white-space:nowrap">' + (d.last_at ? esc(mdhm(d.last_at)) : '') + '</td>'
+      + (G && !LT.user ? '<td style="font-size:12px">' + esc(mname(d.last_user)) + (isMaster() && !LT.org ? '<div class="muted" style="font-size:11px">' + esc(orgNameOf(d.note_org)) + '</div>' : '') + '</td>' : '')
+      + '<td class="r num">' + (d.call_count || 0) + '</td><td>' + (mine ? '<button class="btn sm green" data-ltel="' + d.id + ':' + d.note_org + '"' + (blockOf(d) && !isMaster() ? ' disabled' : '') + '>発信</button>' : '<span class="muted" style="font-size:11px">閲覧のみ</span>') + '</td></tr>';
   }).join('') : '<tr><td colspan="10" class="muted" style="padding:24px;text-align:center">該当する案件はありません</td></tr>';
-  $('ldMore').textContent = (count > 300 ? '先頭300件を表示 ／ 全' + count + '件' : count + '件');
+  $('ldMore').textContent = (count > 300 ? '先頭300件を表示 ／ 全' + count + '件（CSVで全件保存できます）' : count + '件');
+}
+async function leadCsv() {
+  const { data, error } = await leadQuery(10000); if (error) { toast(error.message); return; }
+  const rows = [['結果', '再架電日時', 'メンバー', '会社', 'リスト', '都道府県', '市区町村', '店名', '電話番号', 'オーナー・担当者', 'メモ', '結果を付けた日時', '架電回数']];
+  data.forEach(d => rows.push([d.last_status || '', d.recall_at ? new Date(d.recall_at).toLocaleString('ja-JP') : '', mname(d.last_user), orgNameOf(d.note_org) || (ORG ? ORG.name : ''), (LISTS.find(l => l.id === d.list_id) || {}).name || '', d.pref, d.city, d.name, fmtTel(d.phone), d.contact_name || '', memoShort(d.memo), d.last_at ? new Date(d.last_at).toLocaleString('ja-JP') : '', d.call_count || 0]));
+  dl('案件一覧_' + new Date().toISOString().slice(0, 10) + '.csv', Papa.unparse(rows));
 }
 document.addEventListener('click', async e => {
   if (VIEW !== 'leads') return;
-  const tb = e.target.closest('[data-ltel]'); if (tb) { e.stopPropagation(); const d = LEAD_ITEMS.get(Number(tb.dataset.ltel)); if (d) { tb.disabled = true; await doCall(d); tb.disabled = false; } return; }
-  const r = e.target.closest('[data-lid]'); if (r && !e.target.closest('button')) { const d = LEAD_ITEMS.get(Number(r.dataset.lid)); if (d) { ITEMS.set(d.id, d); openDetailSheet(d); } }
+  const tb = e.target.closest('[data-ltel]'); if (tb) { e.stopPropagation(); const d = LEAD_ITEMS.get(tb.dataset.ltel); if (d) { tb.disabled = true; await doCall(d); tb.disabled = false; } return; }
+  const r = e.target.closest('[data-lid]'); if (r && !e.target.closest('button')) { const d = LEAD_ITEMS.get(r.dataset.lid); if (!d) return;
+    if (d.note_org !== ME.org_id) { toast('他社の案件は閲覧のみです'); return; }
+    LEAD_ITEMS.set(d.id, d); ITEMS.set(d.id, d); openDetailSheet(d); }
 });
 $('ov').addEventListener('click', e => { if ((e.target.id === 'ov' || e.target.closest('[data-close]')) && VIEW === 'leads') { leadCounts(); leadLoad(); } });
 
@@ -895,7 +951,17 @@ async function viewMembers() {
       + '<label class="lbl" style="flex:0 1 160px">権限<select class="inp" id="mRole">' + roles.map(r => '<option value="' + r + '">' + ROLE_JP[r] + '</option>').join('') + '</select></label><button class="btn" style="align-self:flex-end">発行</button></form>'
       + '<div class="muted" style="font-size:12px;margin-top:6px">営業マンコードは自動で発番されます。表示される初期パスワードを本人に伝えてください（初回ログイン時に本人が変更します）。</div>'; }
   h += '</div>';
+  if (canAdd && cur) h += '<div class="card" style="padding:14px 16px;margin-top:14px"><div class="sec-title">メモのひな形（' + esc(cur.name) + '）</div>'
+    + '<div class="muted" style="font-size:12px;margin-bottom:8px">架電画面のメモ欄に最初から入る項目です。1行に1項目、「項目名：」の形で書いてください。この会社のメンバー全員に反映されます。</div>'
+    + '<textarea class="inp" id="tmplText" rows="10" style="min-height:200px;line-height:1.6;font-family:inherit">' + esc((cur.memo_template || DEFAULT_MEMO_TMPL)) + '</textarea>'
+    + '<div style="display:flex;gap:8px;margin-top:8px"><button class="btn" id="tmplSave">ひな形を保存</button><button class="btn sub" id="tmplReset">初期の項目に戻す</button></div></div>';
   $('mbBody').classList.remove('muted'); $('mbBody').innerHTML = h;
+  if ($('tmplSave')) {
+    $('tmplSave').onclick = async () => { const v = $('tmplText').value.replace(/\r/g, '').split('\n').map(l => l.replace(/\s+$/, '')).filter(l => l.trim()).join('\n');
+      try { await rpc('set_memo_template', { p_org: cur.id, p_text: v === DEFAULT_MEMO_TMPL ? '' : v }); if (cur.id === ORG.id) ORG.memo_template = (v === DEFAULT_MEMO_TMPL ? null : v); toast('ひな形を保存しました'); viewMembers(); }
+      catch (e) { toast(/function|schema cache/.test(e.message) ? 'データベースの更新（SQL）がまだです' : e.message); } };
+    $('tmplReset').onclick = () => { $('tmplText').value = DEFAULT_MEMO_TMPL; };
+  }
   const B = $('mbBody');
   B.querySelectorAll('[data-org]').forEach(b => b.onclick = () => { adOrg = b.dataset.org; viewMembers(); });
   B.querySelectorAll('[data-orgact]').forEach(b => b.onclick = async () => { if (!confirm(b.dataset.on === '1' ? 'この会社を再開しますか？' : 'この会社を停止すると、所属メンバー全員がログインできなくなります。よろしいですか？')) return;
@@ -930,28 +996,117 @@ let IMPORTING = false;
 window.addEventListener('beforeunload', e => { if (IMPORTING) { e.preventDefault(); e.returnValue = ''; } });
 const PREFS = ['北海道','青森県','岩手県','宮城県','秋田県','山形県','福島県','茨城県','栃木県','群馬県','埼玉県','千葉県','東京都','神奈川県','新潟県','富山県','石川県','福井県','山梨県','長野県','岐阜県','静岡県','愛知県','三重県','滋賀県','京都府','大阪府','兵庫県','奈良県','和歌山県','鳥取県','島根県','岡山県','広島県','山口県','徳島県','香川県','愛媛県','高知県','福岡県','佐賀県','長崎県','熊本県','大分県','宮崎県','鹿児島県','沖縄県'];
 function viewImport() {
-  $('views').innerHTML = '<div class="wrap"><div class="card" style="padding:16px;max-width:860px"><h1 style="margin:0 0 8px;font-size:20px">リスト取込</h1>'
-    + '<div class="muted" style="font-size:13px;line-height:1.7">CSVを読み込むと、店舗IDで突き合わせて更新します。<b>これまでの架電結果・メモはそのまま残ります。</b><br>使える列名：ext_id（lead_id）/ prefecture（都道府県）/ city（市区町村）/ priority / store_type / lead_type / store_name / address / phone / do_not_contact_flag / tabelog_id</div>'
-    + '<div class="filters"><label class="sel">取込先<select id="imList">' + LISTS.map(l => '<option value="' + esc(l.id) + '">' + esc(l.name) + '（' + Number(l.row_count).toLocaleString() + '件）</option>').join('') + '</select></label><input type="file" id="imFile" accept=".csv,text/csv"></div>'
-    + '<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:8px 0"><input type="checkbox" id="imOff"> 今回のCSVに無い店舗を一覧から外す（結果は残ります）</label>'
-    + '<button class="btn" id="imGo" disabled>取込開始</button><div class="bar hide" id="imProg" style="height:10px;margin:10px 0"><i style="width:0;background:#0f9d63"></i></div><div id="imOut" class="muted" style="font-size:13px;margin-top:8px"></div></div></div>';
-  let rows = null;
-  $('imFile').onchange = e => { const f = e.target.files[0]; if (!f) return; $('imOut').textContent = '読み込み中…（大きいファイルは数十秒かかります）';
-    Papa.parse(f, { header: true, skipEmptyLines: true, complete: res => {
-      const fields = res.meta.fields || [], m = {};
-      Object.entries(ALIAS).forEach(([k, al]) => { const hit = fields.find(x => al.includes(String(x).trim().toLowerCase())); if (hit) m[k] = hit; });
-      if (!m.n || !m.ph) { $('imOut').innerHTML = '<span style="color:#c62828">店名と電話番号の列が見つかりません。</span>'; return; }
-      const seen = new Set(); rows = [];
-      res.data.forEach(r => { let ph = String(r[m.ph] || '').replace(/\.0$/, '').replace(/[^\d]/g, ''); if (ph && ph[0] !== '0') ph = '0' + ph;
-        const n = String(r[m.n] || '').trim(); if (!n || !ph) return;
-        const k = (m.k && String(r[m.k] || '').replace(/\.0$/, '').trim()) || (ph + '|' + n); if (seen.has(k)) return; seen.add(k);
-        const a = m.a ? String(r[m.a] || '') : ''; let pf = m.pf ? String(r[m.pf] || '') : ''; if (!PREFS.includes(pf)) pf = PREFS.find(p => a.includes(p)) || pf;
-        rows.push({ k, pf, c: m.c ? r[m.c] : '', p: m.p ? r[m.p] : 'P4', t: m.t ? r[m.t] : '', l: m.l ? r[m.l] : '', n, a, ph, b: m.b ? /^(1|true|要確認|○|あり|禁止)$/i.test(String(r[m.b] || '').trim()) : false, tb: m.tb ? String(r[m.tb] || '').replace(/\.0$/, '') : '' }); });
-      $('imOut').innerHTML = '<b>' + rows.length.toLocaleString() + '件</b>を取り込めます（空行・重複は除外）'; $('imGo').disabled = !rows.length;
-    }, error: err => { $('imOut').textContent = '読み込み失敗：' + err.message; } }); };
-  $('imGo').onclick = async () => {
-    const list = $('imList').value, prog = $('imProg'), out = $('imOut'), go = $('imGo'), off = $('imOff').checked;
-    go.disabled = true; const imp = crypto.randomUUID(), CH = 2000; prog.classList.remove('hide'); IMPORTING = true;
+  const opt = l => '<option value="' + esc(l.id) + '">' + esc(l.name) + '（' + Number(l.row_count).toLocaleString() + '件）</option>';
+  $('views').innerHTML = '<div class="wrap"><div class="card" style="padding:16px;max-width:980px"><h1 style="margin:0 0 8px;font-size:20px">リスト取込</h1>'
+    + '<div class="muted" style="font-size:13px;line-height:1.7">CSV・Excel（.xlsx / .xlsm）を読み込めます。外部から届いたリストは「新しいリストを作る」で別のリストとして登録すると、架電画面でリストごとに選んでかけられます。<br>同じリストに同じ店（店名＋電話番号が同じ）をもう一度入れた場合は上書きになり、<b>これまでの架電結果・メモはそのまま残ります。</b></div>'
+    + '<div class="filters" style="margin-top:12px"><label class="sel">取込先<select id="imList">' + LISTS.map(opt).join('') + '<option value="__new">＋ 新しいリストを作る</option></select></label>'
+    + '<label class="lbl hide" id="imNewWrap" style="flex:1 1 220px">新しいリストの名前<input class="inp" id="imNew" maxlength="30" placeholder="例：大阪フォー（外部）"></label></div>'
+    + '<div class="filters"><input type="file" id="imFile" accept=".csv,.xlsx,.xlsm,.xls,text/csv"><label class="sel hide" id="imSheetWrap">シート<select id="imSheet"></select></label><label class="sel hide" id="imHeadWrap">見出しの行<select id="imHead"></select></label></div>'
+    + '<div id="imMap"></div><div id="imOut" class="muted" style="font-size:13px;margin-top:8px"></div>'
+    + '<div class="bar hide" id="imProg" style="height:10px;margin:10px 0"><i style="width:0;background:#0f9d63"></i></div></div>'
+    + '<div class="card" style="padding:14px 16px;max-width:980px;margin-top:14px"><div class="sec-title">登録済みのリスト</div><div class="scroll"><table class="tbl"><thead><tr><th>リスト名</th><th class="r">件数</th><th>最終取込</th></tr></thead><tbody>'
+    + LISTS.map(l => '<tr><td><b>' + esc(l.name) + '</b></td><td class="r num">' + Number(l.row_count).toLocaleString() + '</td><td class="muted num">' + (l.updated_at ? esc(new Date(l.updated_at).toLocaleString('ja-JP')) : '') + '</td></tr>').join('') + '</tbody></table></div></div></div>';
+  let BOOK = null, GRID = [], rows = null, CREATED = null;
+  const FIELDS = [['n', '店名', true], ['ph', '電話番号', true], ['a', '住所'], ['pf', '都道府県'], ['c', '市区町村'], ['t', '業種・ジャンル'], ['p', '優先度'], ['k', '店舗ID'], ['l', 'リード種別'], ['b', '接触禁止フラグ'], ['tb', '食べログID']];
+  const AL = { k: ['ext_id', 'lead_id', 'id', '店舗id', 'key'], pf: ['prefecture', 'pref', '都道府県'], p: ['priority', '優先度', 'ランク'], t: ['store_type', '業態', '業種', '種別', 'ジャンル', 'カテゴリ', 'カテゴリー'], l: ['lead_type', 'lead', 'リード'],
+    n: ['store_name', 'name', '店名', '飲食店名', '店舗名', '屋号', '店舗'], a: ['address', '住所', '所在地'], ph: ['phone', 'store_phone_number', '電話番号', 'tel', '電話', 'ｔｅｌ', 'ＴＥＬ'], b: ['do_not_contact_flag', '接触禁止'], c: ['city', '市区町村', '市区', '所在地（区）', '所在地(区)', '区'], tb: ['tabelog_id', '食べログid'] };
+  const norm = v => String(v == null ? '' : v).trim();
+  const telOf = v => { let p = norm(v).replace(/\.0$/, '').replace(/[^\d]/g, ''); if (p && p[0] !== '0') p = '0' + p; return p; };
+  const colName = i => { let s = '', n = i; do { s = String.fromCharCode(65 + n % 26) + s; n = Math.floor(n / 26) - 1; } while (n >= 0); return s; };
+  const isNew = () => $('imList').value === '__new';
+  $('imList').onchange = () => { $('imNewWrap').classList.toggle('hide', !isNew()); if (rows) $('imOut').innerHTML = ''; if (GRID.length) drawMap(); };
+  if (!LISTS.length) { $('imList').value = '__new'; $('imNewWrap').classList.remove('hide'); }
+
+  $('imFile').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return; rows = null; $('imMap').innerHTML = ''; $('imOut').textContent = '読み込み中…（大きいファイルは数十秒かかります）';
+    try {
+      if (/\.csv$/i.test(f.name)) { BOOK = null; $('imSheetWrap').classList.add('hide');
+        GRID = await new Promise((ok, ng) => Papa.parse(f, { skipEmptyLines: true, complete: r => ok(r.data), error: ng })); setupGrid(); }
+      else { await loadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+        BOOK = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+        const names = BOOK.SheetNames.filter(n => sheetGrid(n).filter(r => r.filter(v => norm(v)).length >= 2).length >= 2);
+        if (!names.length) throw new Error('データの入ったシートが見つかりません');
+        $('imSheet').innerHTML = names.map(n => '<option>' + esc(n) + '</option>').join(''); $('imSheetWrap').classList.remove('hide');
+        $('imSheet').value = names.find(n => /架電|リスト|list/i.test(n)) || names[0];
+        $('imSheet').onchange = () => { GRID = sheetGrid($('imSheet').value); setupGrid(); };
+        GRID = sheetGrid($('imSheet').value); setupGrid(); }
+    } catch (err) { $('imOut').innerHTML = '<span style="color:#c62828">読み込み失敗：' + esc(err.message) + '</span>'; }
+  };
+  function sheetGrid(n) { return XLSX.utils.sheet_to_json(BOOK.Sheets[n], { header: 1, defval: '', raw: false, blankrows: false }); }
+  function setupGrid() {
+    GRID = GRID.filter(r => r.some(v => norm(v)));
+    let h = -1; for (let i = 0; i < Math.min(10, GRID.length); i++) { const r = GRID[i].map(v => norm(v).toLowerCase());
+      if (r.some(v => AL.n.includes(v)) && r.some(v => AL.ph.includes(v))) { h = i; break; } }
+    $('imHead').innerHTML = '<option value="-1">見出しなし（1行目からデータ）</option>' + GRID.slice(0, 10).map((r, i) => '<option value="' + i + '">' + (i + 1) + '行目：' + esc(r.slice(0, 4).map(norm).join(' / ').slice(0, 40)) + '</option>').join('');
+    $('imHead').value = String(h); $('imHeadWrap').classList.remove('hide'); $('imHead').onchange = drawMap; drawMap();
+  }
+  function guess(cols, data) {
+    const m = {};
+    cols.forEach((c, i) => { const v = c.h.toLowerCase(); Object.entries(AL).forEach(([k, al]) => { if (m[k] == null && al.includes(v)) m[k] = i; }); });
+    if (m.n == null || m.ph == null) { const S = data.slice(0, 200), ratio = (i, re) => S.filter(r => re.test(norm(r[i]))).length / Math.max(1, S.filter(r => norm(r[i])).length || 1);
+      const used = new Set(Object.values(m));
+      if (m.ph == null) { let b = -1, bv = .5; cols.forEach((c, i) => { const v = ratio(i, /^0\d{1,4}-?\d{1,4}-?\d{3,4}$/); if (!used.has(i) && v > bv) { b = i; bv = v; } }); if (b >= 0) { m.ph = b; used.add(b); } }
+      if (m.a == null) { let b = -1, bv = .5; cols.forEach((c, i) => { const v = ratio(i, /[市区町村郡].*\d/); if (!used.has(i) && v > bv) { b = i; bv = v; } }); if (b >= 0) { m.a = b; used.add(b); } }
+      if (m.n == null) { const i = cols.findIndex((c, i) => !used.has(i) && ratio(i, /^\d+(\.0)?$/) < .3 && ratio(i, /\S{2,}/) > .6); if (i >= 0) m.n = i; } }
+    return m;
+  }
+  function drawMap() {
+    const h = Number($('imHead').value), head = h >= 0 ? GRID[h] : [], data = GRID.slice(h + 1);
+    const w = Math.max(...GRID.slice(0, 50).map(r => r.length));
+    const cols = Array.from({ length: w }, (_, i) => { const s = data.map(r => norm(r[i])).find(v => v) || ''; return { h: norm(head[i]), label: (norm(head[i]) || '列' + colName(i)) + (s ? '（例：' + s.slice(0, 14) + '）' : '') }; });
+    const m = guess(cols, data); const many = data.length > 20000;
+    const sel = (k, req) => '<select class="inp" data-mk="' + k + '"><option value="">' + (req ? '選んでください' : '使わない') + '</option>' + cols.map((c, i) => '<option value="' + i + '"' + (m[k] === i ? ' selected' : '') + '>' + esc(c.label) + '</option>').join('') + '</select>';
+    $('imMap').innerHTML = '<div class="sec-title" style="margin-top:6px">列の対応（自動で選んでいます。違っていたら直してください）</div>'
+      + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px">' + FIELDS.map(([k, l, req]) => '<label class="lbl">' + l + (req ? ' <span style="color:#c62828">*</span>' : '') + sel(k, req) + '</label>').join('') + '</div>'
+      + '<div class="filters" style="margin-top:10px"><label class="sel">都道府県が無い・住所から分からないとき<select id="imPf"><option value="">（空のまま）</option>' + PREFS.map(p => '<option' + (p === '大阪府' && /大阪|osaka/i.test(($('imFile').files[0] || {}).name || '') ? ' selected' : '') + '>' + p + '</option>').join('') + '</select></label></div>'
+      + '<div class="lbl" style="margin-top:6px">「リストの情報」として架電画面に表示する列（代表者名・備考など）</div><div id="imX" style="display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;margin-top:4px">'
+      + cols.map((c, i) => '<label style="display:flex;gap:5px;align-items:center"><input type="checkbox" data-x="' + i + '"' + (!many && !Object.values(m).includes(i) && !/^(no\.?|番号|#)$/i.test(c.h) ? ' checked' : '') + '>' + esc(c.h || '列' + colName(i)) + '</label>').join('') + '</div>'
+      + '<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:12px 0 4px"><input type="checkbox" id="imDup"' + ($('imList').value !== 'zenkoku' ? ' checked' : '') + '> ほかのリストに「店名＋電話番号」が完全一致する店がある場合は取り込まない（二重架電の防止）</label>'
+      + '<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:4px 0 10px"><input type="checkbox" id="imOff"' + (isNew() ? ' disabled' : '') + '> 今回のファイルに無い店舗を、このリストから外す（結果は残ります）</label>'
+      + '<button class="btn sub" id="imChk">内容を確認する</button> <button class="btn" id="imGo" disabled>取込開始</button>';
+    $('imMap').querySelectorAll('[data-mk]').forEach(s => s.onchange = () => { rows = null; $('imGo').disabled = true; $('imOut').innerHTML = ''; });
+    $('imChk').onclick = () => check(data, cols);
+    $('imGo').onclick = run;
+  }
+  async function check(data, cols) {
+    const M = {}; $('imMap').querySelectorAll('[data-mk]').forEach(s => { if (s.value !== '') M[s.dataset.mk] = Number(s.value); });
+    if (M.n == null || M.ph == null) { $('imOut').innerHTML = '<span style="color:#c62828">「店名」と「電話番号」の列を選んでください。</span>'; return; }
+    const X = [...$('imX').querySelectorAll('[data-x]:checked')].map(c => Number(c.dataset.x)).filter(i => !Object.values(M).includes(i));
+    const defPf = $('imPf').value, seen = new Set(); let noTel = 0, dupIn = 0, noPf = 0; rows = [];
+    data.forEach(r => {
+      const n = norm(r[M.n]).replace(/\s+/g, ' '); if (!n) return; const ph = telOf(r[M.ph]); if (!ph) { noTel++; return; }
+      const key = n + '|' + ph; if (seen.has(key)) { dupIn++; return; } seen.add(key);
+      let a = M.a != null ? norm(r[M.a]) : '', pf = M.pf != null ? norm(r[M.pf]) : '', c = M.c != null ? norm(r[M.c]) : '';
+      if (!PREFS.includes(pf)) pf = PREFS.find(p => a.startsWith(p) || c.startsWith(p)) || PREFS.find(p => a.includes(p)) || defPf || '';
+      if (!pf) noPf++;
+      if (c.startsWith(pf)) c = c.slice(pf.length);
+      if (!c) { const rest = a.startsWith(pf) ? a.slice(pf.length) : a; const mm = rest.match(/^(.+?市.+?区|.+?郡.+?[町村]|.+?[市区町村])/); c = mm ? mm[1] : ''; }
+      const x = X.map(i => { const v = norm(r[i]); return v ? (cols[i].h || '列' + colName(i)) + '：' + v : ''; }).filter(Boolean).join('\n');
+      rows.push({ k: (M.k != null && norm(r[M.k]).replace(/\.0$/, '')) || (ph + '|' + n), pf, c, p: M.p != null ? norm(r[M.p]) : '', t: M.t != null ? norm(r[M.t]) : '', l: M.l != null ? norm(r[M.l]) : '', n, a, ph,
+        b: M.b != null ? /^(1|true|要確認|○|あり|禁止)$/i.test(norm(r[M.b])) : false, tb: M.tb != null ? norm(r[M.tb]).replace(/\.0$/, '') : '', x }); });
+    let dupOut = [];
+    if ($('imDup').checked && rows.length) { $('imOut').textContent = 'ほかのリストとの重複を確認中…';
+      const tgt = isNew() ? '__new' : $('imList').value;
+      try { for (let i = 0; i < rows.length; i += 2000) { const part = rows.slice(i, i + 2000).map(r => ({ n: r.n, ph: r.ph }));
+          dupOut = dupOut.concat(await rpc('find_dups', { p_list: tgt, p_rows: part })); }
+      } catch (err) { $('imOut').innerHTML = '<span style="color:#c62828">重複の確認に失敗：' + esc(err.message) + '</span>'; rows = null; return; }
+      const ds = new Set(dupOut.map(d => d.n + '|' + d.ph)); rows = rows.filter(r => !ds.has(r.n + '|' + r.ph)); }
+    $('imOut').innerHTML = '<div style="line-height:1.9"><b style="font-size:15px;color:#06703f">' + rows.length.toLocaleString() + '件を取り込みます</b><br>'
+      + '除外：電話番号なし ' + noTel + '件 ／ ファイル内の重複（店名＋電話番号が同じ） ' + dupIn + '件' + ($('imDup').checked ? ' ／ ほかのリストと重複 ' + dupOut.length + '件' : '')
+      + (noPf ? '<br><span style="color:#b26a00">都道府県が分からない店が ' + noPf + '件あります。上の「都道府県が無いとき」で選ぶと、その都道府県に入ります。</span>' : '')
+      + (dupOut.length ? '<details style="margin-top:4px"><summary>重複で除外した店を見る</summary><div style="font-size:12px;max-height:180px;overflow:auto">' + dupOut.slice(0, 300).map(d => esc(d.n) + '（' + esc(fmtTel(d.ph)) + '）… ' + esc(d.list_name) + 'にあり').join('<br>') + '</div></details>' : '')
+      + (rows.length ? '<details style="margin-top:4px"><summary>取り込む内容を見る（先頭5件）</summary><div style="font-size:12px">' + rows.slice(0, 5).map(r => esc(r.n) + ' ／ ' + esc(fmtTel(r.ph)) + ' ／ ' + esc(r.pf + ' ' + r.c) + (r.p ? ' ／ 優先度 ' + esc(r.p) : '')).join('<br>') + '</div></details>' : '') + '</div>';
+    $('imGo').disabled = !rows.length;
+  }
+  async function run() {
+    if (!rows || !rows.length) return;
+    const prog = $('imProg'), out = $('imOut'), go = $('imGo'), off = $('imOff').checked;
+    let list = $('imList').value;
+    if (list === '__new' && CREATED) list = CREATED;
+    else if (list === '__new') { const nm = $('imNew').value.trim(); if (!nm) { toast('新しいリストの名前を入れてください'); $('imNew').focus(); return; }
+      if (LISTS.some(l => l.name === nm)) { toast('同じ名前のリストがあります'); return; }
+      list = 'ext' + Date.now().toString(36); try { await rpc('create_list', { p_id: list, p_name: nm }); CREATED = list; } catch (e) { toast(e.message); return; } }
+    go.disabled = true; $('imChk').disabled = true; const imp = crypto.randomUUID(), CH = 2000; prog.classList.remove('hide'); IMPORTING = true;
     try { for (let i = 0; i < rows.length; i += CH) {
         let tries = 0;
         while (true) { try { await rpc('import_stores', { p_list: list, p_import: imp, p_rows: rows.slice(i, i + CH) }); break; }
@@ -959,12 +1114,15 @@ function viewImport() {
         prog.firstChild.style.width = Math.min(100, (i + CH) / rows.length * 100) + '%';
         out.textContent = Math.min(rows.length, i + CH).toLocaleString() + ' / ' + rows.length.toLocaleString() + ' 件 送信済み（このタブを閉じずにお待ちください。他の画面に移っても続きます）'; }
       const r = await rpc('finalize_import', { p_list: list, p_import: imp, p_deactivate: off });
-      out.innerHTML = '<b style="color:#06703f">取込完了</b>：表示中 ' + Number(r.total).toLocaleString() + '件' + (r.deactivated ? '（' + r.deactivated + '件を一覧から外しました）' : '');
-      toast('リストの取込が完了しました（' + Number(r.total).toLocaleString() + '件）', 5000);
       const { data: lists } = await sb.from('lists').select('*').order('sort'); LISTS = lists || [];
-    } catch (err) { out.innerHTML = '<span style="color:#c62828">失敗：' + esc(err.message) + '（もう一度「取込開始」を押すと最初から上書きで取り込み直します）</span>'; go.disabled = false; toast('リストの取込が途中で止まりました', 5000); }
-    finally { IMPORTING = false; } };
+      const ln = (LISTS.find(l => l.id === list) || {}).name || '';
+      out.innerHTML = '<b style="color:#06703f">取込完了</b>：「' + esc(ln) + '」に ' + Number(r.total).toLocaleString() + '件' + (r.deactivated ? '（' + r.deactivated + '件を一覧から外しました）' : '') + '<br>架電画面の「リスト」で「' + esc(ln) + '」を選ぶとかけられます。';
+      toast('リストの取込が完了しました（' + Number(r.total).toLocaleString() + '件）', 5000);
+    } catch (err) { out.innerHTML = '<span style="color:#c62828">失敗：' + esc(err.message) + '（もう一度「取込開始」を押すと上書きで取り込み直します）</span>'; go.disabled = false; toast('リストの取込が途中で止まりました', 5000);
+      if ($('imList').value === '__new') { const { data: lists } = await sb.from('lists').select('*').order('sort'); LISTS = lists || []; } }
+    finally { IMPORTING = false; $('imChk').disabled = false; } }
 }
+function loadScript(src) { return new Promise((ok, ng) => { if (document.querySelector('script[src="' + src + '"]')) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => ng(new Error('読み込みに失敗しました')); document.head.appendChild(s); }); }
 
 /* ================= 旧ツールのデータ取込 ================= */
 function legacyImport() {
@@ -984,6 +1142,19 @@ function legacyImport() {
 
 boot();
 }
+
+/* ================= 一番上へ戻るボタン ================= */
+(function () {
+  const go = y => window.scrollTo({ top: y, behavior: Math.abs(window.scrollY - y) > 15000 ? 'auto' : 'smooth' });
+  const paint = () => { const far = window.scrollY > 600; $('jTop').classList.toggle('hide', !far);
+    const row = VIEW === 'call' && SEL && document.querySelector('#rows [data-id="' + SEL + '"]');
+    let off = false; if (row) { const r = row.getBoundingClientRect(); off = r.bottom < 0 || r.top > window.innerHeight; }
+    $('jSel').classList.toggle('hide', !off); };
+  let t = null; window.addEventListener('scroll', () => { if (t) return; t = setTimeout(() => { t = null; paint(); }, 120); }, { passive: true });
+  $('jTop').onclick = () => go(0);
+  $('jSel').onclick = () => { const row = document.querySelector('#rows [data-id="' + SEL + '"]'); if (row) row.scrollIntoView({ block: 'center', behavior: 'smooth' }); };
+  window.addEventListener('hashchange', () => setTimeout(paint, 50));
+})();
 </script>
 </body>
 </html>
