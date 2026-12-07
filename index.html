@@ -537,6 +537,7 @@ function gDetail(d) {
     + (d.g_hours ? '<details style="font-size:11px;color:#3c4655;margin-top:2px"><summary class="muted">営業時間</summary><div style="white-space:pre-line">' + esc(d.g_hours) + '</div></details>' : '');
   if (d._g === 'limited') return '<div class="muted" style="font-size:12px;margin-top:4px">今月の無料取得回数の上限に達しました</div>';
   if (d._g === 'disabled') return '<div class="muted" style="font-size:12px;margin-top:4px">未設定（Google APIキーを登録すると表示）</div>';
+  if (d._g === 'err') return '<div class="muted" style="font-size:12px;margin-top:4px">取得できませんでした（管理者に連絡）</div>';
   if (d.g_checked_at) return '<div class="muted" style="font-size:12px;margin-top:4px">Googleに情報がありません</div>';
   return '<div class="muted" style="font-size:12px;margin-top:4px">—</div>';
 }
@@ -545,7 +546,7 @@ async function fetchGoogle(d) {
   if (d._g) return;
   d._g = 'loading'; const a = document.getElementById('gArea'); if (a) a.innerHTML = gDetail(d);
   const { data, error } = await sb.functions.invoke('google-place', { body: { store_id: d.id } });
-  if (error || !data) { d._g = 'err'; } else {
+  if (error || !data || data.error) { d._g = (data && data.disabled) ? 'disabled' : 'err'; if (error) console.warn('google-place', await fnErr(error)); } else {
     d._g = data.disabled ? 'disabled' : data.limited ? 'limited' : 'done';
     if (data.checked_at) { d.g_rating = data.rating; d.g_count = data.count; d.g_hours = data.hours; d.g_maps_url = data.maps_url; d.g_checked_at = data.checked_at; }
   }
@@ -925,6 +926,8 @@ function showCred(email, code, pw, title) {
 /* ================= リスト取込（マスター） ================= */
 const ALIAS = { k: ['ext_id', 'lead_id', 'id', '店舗id', 'key'], pf: ['prefecture', 'pref', '都道府県'], p: ['priority', '優先度'], t: ['store_type', '業態', '業種', '種別'], l: ['lead_type', 'lead', 'リード'],
   n: ['store_name', 'name', '店名', '飲食店名', '店舗名'], a: ['address', '住所'], ph: ['phone', 'store_phone_number', '電話番号', 'tel'], b: ['do_not_contact_flag', '接触禁止'], c: ['city', '市区町村', '市区'], tb: ['tabelog_id', '食べログid'] };
+let IMPORTING = false;
+window.addEventListener('beforeunload', e => { if (IMPORTING) { e.preventDefault(); e.returnValue = ''; } });
 const PREFS = ['北海道','青森県','岩手県','宮城県','秋田県','山形県','福島県','茨城県','栃木県','群馬県','埼玉県','千葉県','東京都','神奈川県','新潟県','富山県','石川県','福井県','山梨県','長野県','岐阜県','静岡県','愛知県','三重県','滋賀県','京都府','大阪府','兵庫県','奈良県','和歌山県','鳥取県','島根県','岡山県','広島県','山口県','徳島県','香川県','愛媛県','高知県','福岡県','佐賀県','長崎県','熊本県','大分県','宮崎県','鹿児島県','沖縄県'];
 function viewImport() {
   $('views').innerHTML = '<div class="wrap"><div class="card" style="padding:16px;max-width:860px"><h1 style="margin:0 0 8px;font-size:20px">リスト取込</h1>'
@@ -946,13 +949,21 @@ function viewImport() {
         rows.push({ k, pf, c: m.c ? r[m.c] : '', p: m.p ? r[m.p] : 'P4', t: m.t ? r[m.t] : '', l: m.l ? r[m.l] : '', n, a, ph, b: m.b ? /^(1|true|要確認|○|あり|禁止)$/i.test(String(r[m.b] || '').trim()) : false, tb: m.tb ? String(r[m.tb] || '').replace(/\.0$/, '') : '' }); });
       $('imOut').innerHTML = '<b>' + rows.length.toLocaleString() + '件</b>を取り込めます（空行・重複は除外）'; $('imGo').disabled = !rows.length;
     }, error: err => { $('imOut').textContent = '読み込み失敗：' + err.message; } }); };
-  $('imGo').onclick = async () => { const list = $('imList').value; $('imGo').disabled = true; const imp = crypto.randomUUID(), CH = 2000; $('imProg').classList.remove('hide');
-    try { for (let i = 0; i < rows.length; i += CH) { await rpc('import_stores', { p_list: list, p_import: imp, p_rows: rows.slice(i, i + CH) });
-        $('imProg').firstChild.style.width = Math.min(100, (i + CH) / rows.length * 100) + '%'; $('imOut').textContent = Math.min(rows.length, i + CH).toLocaleString() + ' / ' + rows.length.toLocaleString() + ' 件 送信済み（画面を閉じずにお待ちください）'; }
-      const r = await rpc('finalize_import', { p_list: list, p_import: imp, p_deactivate: $('imOff').checked });
-      $('imOut').innerHTML = '<b style="color:#06703f">取込完了</b>：表示中 ' + Number(r.total).toLocaleString() + '件' + (r.deactivated ? '（' + r.deactivated + '件を一覧から外しました）' : '');
+  $('imGo').onclick = async () => {
+    const list = $('imList').value, prog = $('imProg'), out = $('imOut'), go = $('imGo'), off = $('imOff').checked;
+    go.disabled = true; const imp = crypto.randomUUID(), CH = 2000; prog.classList.remove('hide'); IMPORTING = true;
+    try { for (let i = 0; i < rows.length; i += CH) {
+        let tries = 0;
+        while (true) { try { await rpc('import_stores', { p_list: list, p_import: imp, p_rows: rows.slice(i, i + CH) }); break; }
+          catch (e) { if (++tries >= 3) throw e; await new Promise(r => setTimeout(r, 2000 * tries)); } }
+        prog.firstChild.style.width = Math.min(100, (i + CH) / rows.length * 100) + '%';
+        out.textContent = Math.min(rows.length, i + CH).toLocaleString() + ' / ' + rows.length.toLocaleString() + ' 件 送信済み（このタブを閉じずにお待ちください。他の画面に移っても続きます）'; }
+      const r = await rpc('finalize_import', { p_list: list, p_import: imp, p_deactivate: off });
+      out.innerHTML = '<b style="color:#06703f">取込完了</b>：表示中 ' + Number(r.total).toLocaleString() + '件' + (r.deactivated ? '（' + r.deactivated + '件を一覧から外しました）' : '');
+      toast('リストの取込が完了しました（' + Number(r.total).toLocaleString() + '件）', 5000);
       const { data: lists } = await sb.from('lists').select('*').order('sort'); LISTS = lists || [];
-    } catch (err) { $('imOut').innerHTML = '<span style="color:#c62828">失敗：' + esc(err.message) + '（もう一度「取込開始」を押すと続きから上書きされます）</span>'; $('imGo').disabled = false; } };
+    } catch (err) { out.innerHTML = '<span style="color:#c62828">失敗：' + esc(err.message) + '（もう一度「取込開始」を押すと最初から上書きで取り込み直します）</span>'; go.disabled = false; toast('リストの取込が途中で止まりました', 5000); }
+    finally { IMPORTING = false; } };
 }
 
 /* ================= 旧ツールのデータ取込 ================= */
