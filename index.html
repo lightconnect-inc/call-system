@@ -401,7 +401,8 @@ async function viewCall() {
     + '</div>';
   $('fQ').value = F.q;
   if ($('fList')) { $('fList').value = CUR; $('fList').onchange = e => { CUR = e.target.value; localStorage.setItem('cur_list', CUR); F.p = ''; F.city = ''; saveF(); subscribe(); viewCall(); }; }
-  rpc('list_priorities', { p_list: CUR }).catch(() => []).then(ps => { const P = ps.map(x => x.priority).filter(Boolean); if (!$('fP')) return;
+  rpc('list_priorities', { p_list: CUR }).catch(() => []).then(ps => { let P = ps.map(x => x.priority).filter(Boolean); if (!$('fP')) return;
+    if (!P.every(x => /^P\d$/.test(x))) P = [];   // 外部リスト（A/B/S など）は優先度ボタンを出さない（リスト名で選ぶ）
     if (F.p && !P.includes(F.p)) { F.p = ''; saveF(); }
     $('fP').classList.toggle('hide', !P.length);
     $('fP').innerHTML = [''].concat(P).map(p => '<button data-p="' + esc(p) + '">' + esc(p || '全部') + '</button>').join('');
@@ -1004,8 +1005,11 @@ function viewImport() {
     + '<div class="filters"><input type="file" id="imFile" accept=".csv,.xlsx,.xlsm,.xls,text/csv"><label class="sel hide" id="imSheetWrap">シート<select id="imSheet"></select></label><label class="sel hide" id="imHeadWrap">見出しの行<select id="imHead"></select></label></div>'
     + '<div id="imMap"></div><div id="imOut" class="muted" style="font-size:13px;margin-top:8px"></div>'
     + '<div class="bar hide" id="imProg" style="height:10px;margin:10px 0"><i style="width:0;background:#0f9d63"></i></div></div>'
-    + '<div class="card" style="padding:14px 16px;max-width:980px;margin-top:14px"><div class="sec-title">登録済みのリスト</div><div class="scroll"><table class="tbl"><thead><tr><th>リスト名</th><th class="r">件数</th><th>最終取込</th></tr></thead><tbody>'
-    + LISTS.map(l => '<tr><td><b>' + esc(l.name) + '</b></td><td class="r num">' + Number(l.row_count).toLocaleString() + '</td><td class="muted num">' + (l.updated_at ? esc(new Date(l.updated_at).toLocaleString('ja-JP')) : '') + '</td></tr>').join('') + '</tbody></table></div></div></div>';
+    + '<div class="card" style="padding:14px 16px;max-width:980px;margin-top:14px"><div class="sec-title">登録済みのリスト</div><div class="scroll"><table class="tbl"><thead><tr><th>リスト名</th><th class="r">件数</th><th>最終取込</th><th></th></tr></thead><tbody>'
+    + LISTS.map(l => '<tr><td><b>' + esc(l.name) + '</b></td><td class="r num">' + Number(l.row_count).toLocaleString() + '</td><td class="muted num">' + (l.updated_at ? esc(new Date(l.updated_at).toLocaleString('ja-JP')) : '') + '</td><td class="r"><button class="btn sub sm" data-ren="' + esc(l.id) + '">名前を変更</button></td></tr>').join('') + '</tbody></table></div></div></div>';
+  document.querySelectorAll('[data-ren]').forEach(b => b.onclick = async () => { const l = LISTS.find(x => x.id === b.dataset.ren); const nm = (prompt('新しいリスト名', l.name) || '').trim();
+    if (!nm || nm === l.name) return; if (LISTS.some(x => x.name === nm)) { toast('同じ名前のリストがあります'); return; }
+    try { await rpc('create_list', { p_id: l.id, p_name: nm }); const { data } = await sb.from('lists').select('*').order('sort'); LISTS = data || []; toast('リスト名を変更しました'); viewImport(); } catch (e) { toast(e.message); } });
   let BOOK = null, GRID = [], rows = null, CREATED = null;
   const FIELDS = [['n', '店名', true], ['ph', '電話番号', true], ['a', '住所'], ['pf', '都道府県'], ['c', '市区町村'], ['t', '業種・ジャンル'], ['p', '優先度'], ['k', '店舗ID'], ['l', 'リード種別'], ['b', '接触禁止フラグ'], ['tb', '食べログID']];
   const AL = { k: ['ext_id', 'lead_id', 'id', '店舗id', 'key'], pf: ['prefecture', 'pref', '都道府県'], p: ['priority', '優先度', 'ランク'], t: ['store_type', '業態', '業種', '種別', 'ジャンル', 'カテゴリ', 'カテゴリー'], l: ['lead_type', 'lead', 'リード'],
