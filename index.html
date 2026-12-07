@@ -1140,9 +1140,6 @@ function legacyImport() {
     catch (err) { $('lgOut').innerHTML = '<span style="color:#c62828">' + esc(err.message) + '</span>'; } };
 }
 
-boot();
-}
-
 /* ================= 一番上へ戻るボタン ================= */
 (function () {
   const go = y => window.scrollTo({ top: y, behavior: Math.abs(window.scrollY - y) > 15000 ? 'auto' : 'smooth' });
@@ -1155,6 +1152,10 @@ boot();
   $('jSel').onclick = () => { const row = document.querySelector('#rows [data-id="' + SEL + '"]'); if (row) row.scrollIntoView({ block: 'center', behavior: 'smooth' }); };
   window.addEventListener('hashchange', () => setTimeout(paint, 50));
 })();
+
+boot();
+}
+
 </script>
 </body>
 </html>
