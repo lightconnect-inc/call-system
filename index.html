@@ -742,7 +742,7 @@ let LEAD_ITEMS = new Map();
 const LT = { tab: 'recall', user: null, org: null, pref: '', q: '', list: '' };
 const LEAD_TABS = [
   ['recall', '再架電', '#1f4fb5'], ['mikomi', '見込', '#06703f'], ['a1', 'アポ（固定費提案OK）', '#6a35c2'], ['a2', 'アポ（固定費未提案）', '#5a2aa8'],
-  ['absent', '不在（留守）', '#b26a00'], ['conn', '通電', '#1f6fb5'], ['ng', 'NG', '#c62828'], ['all', 'すべて', '#18202e']
+  ['absent', '不在（留守）', '#b26a00'], ['conn', '通電', '#1f6fb5'], ['ng', 'NG', '#c62828'], ['all', 'すべて', '#18202e'], ['hidden', '外した案件', '#5d6877']
 ];
 let LD_ORGS = [];
 async function viewLeads() {
@@ -773,8 +773,8 @@ async function viewLeads() {
 async function leadCounts() {
   const c = await rpc('lead_counts_by', { p_org: isMaster() ? (LT.org || null) : null, p_user: LT.user || null }).catch(() => null); if (!c || !$('ldTabs')) return;
   const bs = c.by_status || {};
-  const N = { recall: c.recall, mikomi: (bs['見込(決済者番号)'] || 0) + (bs['見込(次回アポ)'] || 0), a1: bs['アポ(固定費提案OK)'] || 0, a2: bs['アポ(固定費未提案)'] || 0, absent: bs['不在'] || 0, conn: bs['通電'] || 0, ng: (bs['NG'] || 0) + (bs['禁止'] || 0), all: c.all };
-  const SUB = { recall: '今日 ' + c.recall_today + '・期限切れ ' + c.recall_over, mikomi: '決済者番号 ' + (bs['見込(決済者番号)'] || 0) + '・次回アポ ' + (bs['見込(次回アポ)'] || 0) };
+  const N = { recall: c.recall, mikomi: (bs['見込(決済者番号)'] || 0) + (bs['見込(次回アポ)'] || 0), a1: bs['アポ(固定費提案OK)'] || 0, a2: bs['アポ(固定費未提案)'] || 0, absent: bs['不在'] || 0, conn: bs['通電'] || 0, ng: (bs['NG'] || 0) + (bs['禁止'] || 0), all: c.all, hidden: c.hidden || 0 };
+  const SUB = { hidden: '対応済みで外した店', recall: '今日 ' + c.recall_today + '・期限切れ ' + c.recall_over, mikomi: '決済者番号 ' + (bs['見込(決済者番号)'] || 0) + '・次回アポ ' + (bs['見込(次回アポ)'] || 0) };
   const who = !isMgr() ? '' : LT.user ? (mname(LT.user) + 'さんの') : (isMaster() && !LT.org ? '全社の' : '全員の');
   $('ldTitle').textContent = '案件一覧：' + who + '今日の再架電は ' + c.recall_today + '件' + (c.recall_over ? '（期限切れ ' + c.recall_over + '件）' : '');
   $('ldTabs').innerHTML = LEAD_TABS.map(([k, l, col]) => '<button class="kpi" data-t="' + k + '" style="text-align:left;border:2px solid ' + (LT.tab === k ? '#18202e' : 'var(--line)') + '"><div class="l" style="color:' + col + ';font-weight:800">' + l + '</div><div class="v num">' + (N[k] || 0) + '</div><div class="s">' + (SUB[k] || '') + '</div></button>').join('');
@@ -789,6 +789,8 @@ function leadQuery(limit) {
   const s = LT.q.replace(/[,()%*\\:"'.]/g, ' ').trim();
   if (s) { const dg = s.replace(/[^\d]/g, ''); q = q.or('name.ilike.*' + s + '*' + (dg.length >= 3 ? ',phone.ilike.*' + dg + '*' : '')); }
   const t = LT.tab;
+  if (t === 'hidden') return q.not('hidden_at', 'is', null).order('hidden_at', { ascending: false }).limit(limit);
+  q = q.is('hidden_at', null);
   if (t === 'recall') q = q.not('recall_at', 'is', null).gte('recall_at', new Date(Date.now() - 30 * 864e5).toISOString()).order('recall_at');
   else { if (t === 'mikomi') q = q.like('last_status', '見込%'); else if (t === 'a1') q = q.eq('last_status', 'アポ(固定費提案OK)'); else if (t === 'a2') q = q.eq('last_status', 'アポ(固定費未提案)');
     else if (t === 'absent') q = q.eq('last_status', '不在'); else if (t === 'conn') q = q.eq('last_status', '通電'); else if (t === 'ng') q = q.in('last_status', ['NG', '禁止']);
@@ -816,7 +818,10 @@ async function leadLoad() {
       + '<td style="font-size:12px">' + esc(d.pref + ' ' + d.city) + (d.station ? '<div style="color:#1f4fb5;font-weight:700">🚉 ' + esc(d.station.split(' ／ ')[0]) + '</div>' : '') + '</td><td>' + esc(d.contact_name || '') + '</td>'
       + '<td style="font-size:12px;max-width:280px;white-space:pre-line">' + esc(memoShort(d.memo)) + '</td><td class="num muted" style="font-size:12px;white-space:nowrap">' + (d.last_at ? esc(mdhm(d.last_at)) : '') + '</td>'
       + (G && !LT.user ? '<td style="font-size:12px">' + esc(mname(d.last_user)) + (isMaster() && !LT.org ? '<div class="muted" style="font-size:11px">' + esc(orgNameOf(d.note_org)) + '</div>' : '') + '</td>' : '')
-      + '<td class="r num">' + (d.call_count || 0) + '</td><td>' + (mine ? '<button class="btn sm green" data-ltel="' + d.id + ':' + d.note_org + '"' + (blockOf(d) && !isMaster() ? ' disabled' : '') + '>発信</button>' : '<span class="muted" style="font-size:11px">閲覧のみ</span>') + '</td></tr>';
+      + '<td class="r num">' + (d.call_count || 0) + '</td><td style="white-space:nowrap">' + (mine ? (LT.tab === 'hidden'
+        ? '<button class="btn sm sub" data-lhide="0" data-k="' + d.id + ':' + d.note_org + '">一覧に戻す</button>'
+        : '<button class="btn sm green" data-ltel="' + d.id + ':' + d.note_org + '"' + (blockOf(d) && !isMaster() ? ' disabled' : '') + '>発信</button> <button class="btn sm sub" data-lhide="1" data-k="' + d.id + ':' + d.note_org + '" title="対応が終わった店を一覧から外します">外す</button>')
+        : '<span class="muted" style="font-size:11px">閲覧のみ</span>') + '</td></tr>';
   }).join('') : '<tr><td colspan="10" class="muted" style="padding:24px;text-align:center">該当する案件はありません</td></tr>';
   $('ldMore').textContent = (count > 300 ? '先頭300件を表示 ／ 全' + count + '件（CSVで全件保存できます）' : count + '件');
 }
@@ -828,6 +833,13 @@ async function leadCsv() {
 }
 document.addEventListener('click', async e => {
   if (VIEW !== 'leads') return;
+  const hb = e.target.closest('[data-lhide]');
+  if (hb) { e.stopPropagation(); const d = LEAD_ITEMS.get(hb.dataset.k); if (!d) return; const hide = hb.dataset.lhide === '1'; hb.disabled = true;
+    try { await rpc('set_lead_hidden', { p_store: d.id, p_hide: hide, p_org: d.note_org });
+      const tr = hb.closest('tr'); if (tr) tr.remove();
+      toast(hide ? '「' + d.name + '」を一覧から外しました（「外した案件」から戻せます）' : '「' + d.name + '」を一覧に戻しました', 4000); leadCounts(); }
+    catch (err) { hb.disabled = false; toast(/function|schema cache/.test(err.message) ? 'データベースの更新（SQL）がまだです' : err.message); }
+    return; }
   const tb = e.target.closest('[data-ltel]'); if (tb) { e.stopPropagation(); const d = LEAD_ITEMS.get(tb.dataset.ltel); if (d) { tb.disabled = true; await doCall(d); tb.disabled = false; } return; }
   const r = e.target.closest('[data-lid]'); if (r && !e.target.closest('button')) { const d = LEAD_ITEMS.get(r.dataset.lid); if (!d) return;
     if (d.note_org !== ME.org_id) { toast('他社の案件は閲覧のみです'); return; }
