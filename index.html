@@ -519,7 +519,7 @@ function paintDetail(host, d, inSheet) {
     + (d.store_type ? '<span class="tag">' + esc(d.store_type) + '</span>' : '') + (d.lead ? '<span class="tag">' + esc(d.lead) + '</span>' : '')
     + (d.ban_flag ? '<span class="tag" style="background:#3a3f4a;color:#fff">接触禁止?</span>' : '')
     + '<span class="st-tag" style="color:' + sfg + ';background:' + sbg + '">' + esc(stt) + '</span></div>'
-    + '<div><h2>' + esc(d.name) + '</h2><div class="muted" style="font-size:13px;margin-top:3px">' + esc((d.pref || '') + ' ' + (d.address || '')) + '</div>'
+    + '<div><h2>' + esc(d.name) + '</h2><div class="muted" style="font-size:13px;margin-top:3px">' + esc((d.pref || '') + ' ' + (d.address || '')) + '</div><div id="stArea">' + stHtml(d) + '</div>'
     + '<div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:6px;font-size:13px;font-weight:800">'
     + '<a target="_blank" rel="noopener" href="https://www.google.com/search?q=' + q + '">Google</a>'
     + '<a target="_blank" rel="noopener" href="' + esc(mapsUrl) + '">地図</a>'
@@ -545,26 +545,33 @@ function paintDetail(host, d, inSheet) {
   host.dataset.id = d.id;
   loadHistory(d.id);
 }
+function stHtml(d) {
+  if (d.station) return '<div style="font-size:13px;font-weight:700;color:#1f4fb5;margin-top:3px">🚉 最寄り駅：' + esc(d.station) + '</div>';
+  if (d._g === 'loading' && !d._stTried) return '<div class="muted" style="font-size:12px;margin-top:3px">最寄り駅を調べています…</div>';
+  return '';
+}
 function gDetail(d) {
   if (d._g === 'loading') return '<div class="muted" style="font-size:12px;margin-top:4px">取得中…</div>';
   if (d.g_rating) return '<div style="display:flex;align-items:baseline;gap:6px"><span style="color:#b26a00">★</span><span class="num" style="font-size:22px;font-weight:800">' + Number(d.g_rating).toFixed(1) + '</span><span class="muted" style="font-size:12px">口コミ ' + (d.g_count || 0) + '件</span></div>'
     + (d.g_hours ? '<details style="font-size:11px;color:#3c4655;margin-top:2px"><summary class="muted">営業時間</summary><div style="white-space:pre-line">' + esc(d.g_hours) + '</div></details>' : '');
   if (d._g === 'limited') return '<div class="muted" style="font-size:12px;margin-top:4px">今月の無料取得回数の上限に達しました</div>';
   if (d._g === 'disabled') return '<div class="muted" style="font-size:12px;margin-top:4px">未設定（Google APIキーを登録すると表示）</div>';
-  if (d._g === 'err') return '<div class="muted" style="font-size:12px;margin-top:4px">取得できませんでした（管理者に連絡）</div>';
+  if (d._g === 'err') return '<div class="muted" style="font-size:12px;margin-top:4px">取得できませんでした' + (d._gmsg ? '<br><span style="font-size:11px">理由：' + esc(d._gmsg) + '</span>' : '（管理者に連絡）') + '</div>';
   if (d.g_checked_at) return '<div class="muted" style="font-size:12px;margin-top:4px">Googleに情報がありません</div>';
   return '<div class="muted" style="font-size:12px;margin-top:4px">—</div>';
 }
 async function fetchGoogle(d) {
-  if (d.g_checked_at && Date.now() - ts(d.g_checked_at) < 30 * 864e5) return;
+  if (d.g_checked_at && Date.now() - ts(d.g_checked_at) < 30 * 864e5 && (d.station || d._stTried)) return;
   if (d._g) return;
-  d._g = 'loading'; const a = document.getElementById('gArea'); if (a) a.innerHTML = gDetail(d);
-  const { data, error } = await sb.functions.invoke('google-place', { body: { store_id: d.id } });
-  if (error || !data || data.error) { d._g = (data && data.disabled) ? 'disabled' : 'err'; if (error) console.warn('google-place', await fnErr(error)); } else {
+  d._g = 'loading'; const a = document.getElementById('gArea'); if (a) a.innerHTML = gDetail(d); const sa0 = document.getElementById('stArea'); if (sa0) sa0.innerHTML = stHtml(d);
+  const { data, error } = await sb.functions.invoke('google-place', { body: { store_id: d.id } }); d._stTried = true;
+  if (data && data.station) d.station = data.station;
+  if (error || !data || data.error) { d._g = (data && data.disabled) ? 'disabled' : 'err'; d._gmsg = data && data.error ? data.error : (error ? await fnErr(error) : ''); if (error) console.warn('google-place', d._gmsg); } else {
     d._g = data.disabled ? 'disabled' : data.limited ? 'limited' : 'done';
     if (data.checked_at) { d.g_rating = data.rating; d.g_count = data.count; d.g_hours = data.hours; d.g_maps_url = data.maps_url; d.g_checked_at = data.checked_at; }
   }
   const g = document.getElementById('gArea'); if (g && Number(g.closest('[data-id]')?.dataset.id) === d.id) g.innerHTML = gDetail(d);
+  const sa = document.getElementById('stArea'); if (sa && Number(sa.closest('[data-id]')?.dataset.id) === d.id) sa.innerHTML = stHtml(d);
   const row = document.querySelector('#rows [data-id="' + d.id + '"]'); if (row && d.g_rating) paintItem(d.id);
 }
 async function loadHistory(id) {
@@ -704,7 +711,7 @@ function calTemplateUrl(d) {
   const g = x => x.getFullYear() + pad(x.getMonth() + 1) + pad(x.getDate()) + 'T' + pad(x.getHours()) + pad(x.getMinutes()) + '00';
   return 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + enc('【再架電】' + d.name) + '&dates=' + g(s) + '/' + g(e) + '&details=' + enc(calDesc(d)) + '&location=' + enc((d.pref || '') + (d.address || '')) + '&ctz=Asia/Tokyo';
 }
-const calDesc = d => 'TEL: ' + fmtTel(d.phone) + '\n担当者: ' + (d.contact_name || '') + '\n住所: ' + (d.pref || '') + (d.address || '') + '\n前回結果: ' + (d.status || '') + '\nメモ:\n' + memoShort(d.memo) + '\n優先度: ' + (d.priority || '');
+const calDesc = d => 'TEL: ' + fmtTel(d.phone) + '\n担当者: ' + (d.contact_name || '') + '\n住所: ' + (d.pref || '') + (d.address || '') + (d.station ? '\n最寄り駅: ' + d.station : '') + '\n前回結果: ' + (d.status || '') + '\nメモ:\n' + memoShort(d.memo) + '\n優先度: ' + (d.priority || '');
 async function calSync(d, interactive) {
   if (!d.recall_at) {   // 再架電日時を消した → 自分が登録した予定を削除
     if (d.cal_event_id && d.cal_user === ME.id && calEnabled()) { const tk = await getToken(false);
@@ -806,7 +813,7 @@ async function leadLoad() {
     return '<tr data-lid="' + d.id + ':' + d.note_org + '" style="cursor:' + (mine ? 'pointer' : 'default') + '"><td style="white-space:nowrap"><b class="num" style="color:' + cbc + '">' + esc(cb) + '</b><div style="font-size:11px;font-weight:800;color:' + cbc + '">' + cbn + '</div></td>'
       + '<td><span class="st-tag" style="color:' + (RCOLOR[d.last_status] || '#5d6877') + ';background:#f4f6f9">' + esc(d.last_status || '—') + '</span></td>'
       + '<td><div style="font-weight:800">' + esc(d.name) + '</div><div class="num muted" style="font-size:12px">' + esc(fmtTel(d.phone)) + (!LT.list && LISTS.length > 1 ? ' ・ ' + esc((LISTS.find(l => l.id === d.list_id) || {}).name || '') : '') + '</div></td>'
-      + '<td style="font-size:12px">' + esc(d.pref + ' ' + d.city) + '</td><td>' + esc(d.contact_name || '') + '</td>'
+      + '<td style="font-size:12px">' + esc(d.pref + ' ' + d.city) + (d.station ? '<div style="color:#1f4fb5;font-weight:700">🚉 ' + esc(d.station.split(' ／ ')[0]) + '</div>' : '') + '</td><td>' + esc(d.contact_name || '') + '</td>'
       + '<td style="font-size:12px;max-width:280px;white-space:pre-line">' + esc(memoShort(d.memo)) + '</td><td class="num muted" style="font-size:12px;white-space:nowrap">' + (d.last_at ? esc(mdhm(d.last_at)) : '') + '</td>'
       + (G && !LT.user ? '<td style="font-size:12px">' + esc(mname(d.last_user)) + (isMaster() && !LT.org ? '<div class="muted" style="font-size:11px">' + esc(orgNameOf(d.note_org)) + '</div>' : '') + '</td>' : '')
       + '<td class="r num">' + (d.call_count || 0) + '</td><td>' + (mine ? '<button class="btn sm green" data-ltel="' + d.id + ':' + d.note_org + '"' + (blockOf(d) && !isMaster() ? ' disabled' : '') + '>発信</button>' : '<span class="muted" style="font-size:11px">閲覧のみ</span>') + '</td></tr>';
@@ -815,8 +822,8 @@ async function leadLoad() {
 }
 async function leadCsv() {
   const { data, error } = await leadQuery(10000); if (error) { toast(error.message); return; }
-  const rows = [['結果', '再架電日時', 'メンバー', '会社', 'リスト', '都道府県', '市区町村', '店名', '電話番号', 'オーナー・担当者', 'メモ', '結果を付けた日時', '架電回数']];
-  data.forEach(d => rows.push([d.last_status || '', d.recall_at ? new Date(d.recall_at).toLocaleString('ja-JP') : '', mname(d.last_user), orgNameOf(d.note_org) || (ORG ? ORG.name : ''), (LISTS.find(l => l.id === d.list_id) || {}).name || '', d.pref, d.city, d.name, fmtTel(d.phone), d.contact_name || '', memoShort(d.memo), d.last_at ? new Date(d.last_at).toLocaleString('ja-JP') : '', d.call_count || 0]));
+  const rows = [['結果', '再架電日時', 'メンバー', '会社', 'リスト', '都道府県', '市区町村', '最寄り駅', '店名', '電話番号', 'オーナー・担当者', 'メモ', '結果を付けた日時', '架電回数']];
+  data.forEach(d => rows.push([d.last_status || '', d.recall_at ? new Date(d.recall_at).toLocaleString('ja-JP') : '', mname(d.last_user), orgNameOf(d.note_org) || (ORG ? ORG.name : ''), (LISTS.find(l => l.id === d.list_id) || {}).name || '', d.pref, d.city, d.station || '', d.name, fmtTel(d.phone), d.contact_name || '', memoShort(d.memo), d.last_at ? new Date(d.last_at).toLocaleString('ja-JP') : '', d.call_count || 0]));
   dl('案件一覧_' + new Date().toISOString().slice(0, 10) + '.csv', Papa.unparse(rows));
 }
 document.addEventListener('click', async e => {
