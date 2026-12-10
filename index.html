@@ -916,7 +916,7 @@ async function teamLoad() {
     live = TM.scope === 'today' ? s : await rpc('team_stats', { p_from: dayStart().toISOString(), p_to: null, p_org: TM.org || null }); }
   catch (e) { $('tmBody').textContent = '集計に失敗しました：' + e.message; return; }
   if (!$('tmBody')) return;
-  const t = s.totals, ap = t.appt_ok + t.appt_mi, ms = s.members;
+  const t = s.totals, ap = t.appt_ok + t.appt_mi, ms = s.members, PM = new Map(ms.map(m => [m.id, m])), PL = ({ week: '今週', month: '今月', range: '期間' }[TM.scope] || '');
   const cnt = st => live.members.filter(m => m.state === st).length;
   $('tmTitle').textContent = ({ today: '今日', week: '今週', month: '今月', range: '指定期間' }[TM.scope]) + 'のチーム：アポ ' + ap + '件（固定費提案OK ' + t.appt_ok + '件）';
   $('tmSub').textContent = new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) + ' 時点 ・ 稼働中 ' + cnt('work') + '人 ・ 休憩中 ' + cnt('break') + '人 ・ 未稼働 ' + cnt('off') + '人 ・ 1分ごとに自動更新';
@@ -933,7 +933,8 @@ async function teamLoad() {
     + '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px">' + live.members.map(m => { const c = SC[m.state], id = idle(m);
         return '<div style="border:1px solid ' + (id ? '#f2a3a3' : 'var(--line)') + ';background:' + (id ? '#fff6f6' : '#fff') + ';border-radius:10px;padding:10px 12px"><div style="display:flex;justify-content:space-between;gap:6px;align-items:center"><b>' + esc(m.name) + '</b><span class="st-tag" style="color:' + c[1] + ';background:' + c[2] + '">' + c[0] + '</span></div>'
           + '<div class="muted" style="font-size:11px">' + esc(m.sales_code || '') + ' ・ ' + esc(m.org_name) + ' ・ 稼働 ' + dur(m.work_sec) + '</div>'
-          + '<div class="num" style="display:flex;gap:10px;font-size:12px;margin-top:5px"><span>架電 <b>' + m.dials + '</b></span><span>通電 <b>' + m.conn + '</b></span><span style="color:#6a35c2">アポ <b>' + m.appt + '</b></span></div>'
+          + '<div class="num" style="display:flex;flex-wrap:wrap;gap:4px 10px;font-size:12px;margin-top:5px"><span class="muted" style="font-family:inherit">今日</span><span>架電 <b>' + m.dials + '</b></span><span>通電 <b>' + m.conn + '</b></span><span>見込 <b>' + m.mikomi + '</b></span><span style="color:#6a35c2">アポ <b>' + m.appt + '</b></span></div>'
+          + (TM.scope !== 'today' ? (pm => '<div class="num" style="display:flex;flex-wrap:wrap;gap:4px 10px;font-size:12px;margin-top:2px;padding:4px 6px;background:#f4f0fb;border-radius:6px"><span style="font-family:inherit;color:#6a35c2;font-weight:800">' + PL + '</span><span>見込 <b>' + (pm ? pm.mikomi : 0) + '</b></span><span style="color:#6a35c2">アポ <b style="font-size:14px">' + (pm ? pm.appt : 0) + '</b></span><span class="muted" style="font-size:11px">（固定費OK ' + (pm ? pm.appt_ok : 0) + '）</span></div>')(PM.get(m.id)) : '')
           + '<div style="font-size:11px;font-weight:800;color:' + (id ? '#c62828' : '#5d6877') + '">' + (m.last_call ? '最終架電 ' + Math.round((Date.now() - ts(m.last_call)) / 60000) + '分前' : '架電なし') + '</div></div>'; }).join('') + '</div></div>'
     + '<div class="card" style="padding:14px 16px;margin-top:14px"><div class="sec-title">メンバー別の実績（アポ順）</div><div class="scroll"><table class="tbl" style="min-width:1150px"><thead><tr><th>#</th><th>メンバー</th><th>会社</th><th>開始〜終了</th><th class="r">稼働</th><th class="r">休憩</th><th class="r">架電</th><th class="r">架電／時</th><th class="r">通電</th><th class="r">通電率</th><th class="r">見込</th><th class="r">アポ 固定費OK</th><th class="r">アポ 未提案</th><th class="r">アポ率（対通電）</th></tr></thead><tbody>'
     + ms.map((m, i) => { const tr = pct(m.conn, m.dials);
