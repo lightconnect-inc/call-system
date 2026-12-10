@@ -233,7 +233,9 @@ const dur = sec => { sec = Math.max(0, Math.floor(sec || 0)); return Math.floor(
 const durS = sec => { sec = Math.max(0, Math.floor(sec || 0)); return Math.floor(sec / 3600) + ':' + pad(Math.floor(sec % 3600 / 60)) + ':' + pad(sec % 60); };
 const pct = (a, b) => b ? Math.round(a / b * 1000) / 10 : 0;
 const dayStart = (d = new Date()) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
-function toCsv(rows) { return rows.map(r => r.map(v => '"' + String(v ?? '').replace(/"/g, '""') + '"').join(',')).join('\r\n'); }
+// Excelで開いたときに「=」「+」などで始まる値が数式として動かないよう、先頭に ' を付ける
+const csvSafe = v => { const t = String(v ?? ''); return /^[=+\-@\t\r]/.test(t) ? "'" + t : t; };
+function toCsv(rows) { return rows.map(r => r.map(v => '"' + csvSafe(v).replace(/"/g, '""') + '"').join(',')).join('\r\n'); }
 function dl(name, csv) { const b = new Blob(['﻿' + csv], { type: 'text/csv' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
 const today8 = () => { const d = new Date(); return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()); };
 function openSheet(html) { $('sheet').innerHTML = html; $('ov').classList.remove('hide'); document.body.style.overflow = 'hidden'; }
@@ -829,7 +831,7 @@ async function leadCsv() {
   const { data, error } = await leadQuery(10000); if (error) { toast(error.message); return; }
   const rows = [['結果', '再架電日時', 'メンバー', '会社', 'リスト', '都道府県', '市区町村', '最寄り駅', '店名', '電話番号', 'オーナー・担当者', 'メモ', '結果を付けた日時', '架電回数']];
   data.forEach(d => rows.push([d.last_status || '', d.recall_at ? new Date(d.recall_at).toLocaleString('ja-JP') : '', mname(d.last_user), orgNameOf(d.note_org) || (ORG ? ORG.name : ''), (LISTS.find(l => l.id === d.list_id) || {}).name || '', d.pref, d.city, d.station || '', d.name, fmtTel(d.phone), d.contact_name || '', memoShort(d.memo), d.last_at ? new Date(d.last_at).toLocaleString('ja-JP') : '', d.call_count || 0]));
-  dl('案件一覧_' + new Date().toISOString().slice(0, 10) + '.csv', Papa.unparse(rows));
+  dl('案件一覧_' + new Date().toISOString().slice(0, 10) + '.csv', toCsv(rows));
 }
 document.addEventListener('click', async e => {
   if (VIEW !== 'leads') return;
