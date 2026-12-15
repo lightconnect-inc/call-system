@@ -1045,7 +1045,7 @@ function viewImport() {
     + '<div class="muted" style="font-size:13px;line-height:1.7">CSV・Excel（.xlsx / .xlsm）を読み込めます。外部から届いたリストは「新しいリストを作る」で別のリストとして登録すると、架電画面でリストごとに選んでかけられます。<br>同じリストに同じ店（店名＋電話番号が同じ）をもう一度入れた場合は上書きになり、<b>これまでの架電結果・メモはそのまま残ります。</b></div>'
     + '<div class="filters" style="margin-top:12px"><label class="sel">取込先<select id="imList">' + LISTS.map(opt).join('') + '<option value="__new">＋ 新しいリストを作る</option></select></label>'
     + '<label class="lbl hide" id="imNewWrap" style="flex:1 1 220px">新しいリストの名前<input class="inp" id="imNew" maxlength="30" placeholder="例：大阪フォー（外部）"></label></div>'
-    + '<div class="filters"><input type="file" id="imFile" accept=".csv,.xlsx,.xlsm,.xls,text/csv"><label class="sel hide" id="imSheetWrap">シート<select id="imSheet"></select></label><label class="sel hide" id="imHeadWrap">見出しの行<select id="imHead"></select></label></div>'
+    + '<div class="filters"><input type="file" id="imFile" accept=".csv,.xlsx,.xlsm,.xls,.zip,text/csv"><label class="sel hide" id="imSheetWrap">シート<select id="imSheet"></select></label><label class="sel hide" id="imHeadWrap">見出しの行<select id="imHead"></select></label></div>'
     + '<div id="imMap"></div><div id="imOut" class="muted" style="font-size:13px;margin-top:8px"></div>'
     + '<div class="bar hide" id="imProg" style="height:10px;margin:10px 0"><i style="width:0;background:#0f9d63"></i></div></div>'
     + '<div class="card" style="padding:14px 16px;max-width:980px;margin-top:14px"><div class="sec-title">登録済みのリスト</div><div class="scroll"><table class="tbl"><thead><tr><th>リスト名</th><th class="r">件数</th><th>最終取込</th><th></th></tr></thead><tbody>'
@@ -1067,7 +1067,15 @@ function viewImport() {
   $('imFile').onchange = async e => {
     const f = e.target.files[0]; if (!f) return; rows = null; $('imMap').innerHTML = ''; $('imOut').textContent = '読み込み中…（大きいファイルは数十秒かかります）';
     try {
-      if (/\.csv$/i.test(f.name)) { BOOK = null; $('imSheetWrap').classList.add('hide');
+      if (/\.zip$/i.test(f.name)) {   // ZIPのまま選んだとき：中のCSVを取り出して読む
+        await loadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+        const z = XLSX.CFB.read(new Uint8Array(await f.arrayBuffer()), { type: 'array' });
+        const ent = z.FileIndex.find(e => /\.csv$/i.test(e.name) && e.content && e.content.length);
+        if (!ent) throw new Error('ZIPの中にCSVが見つかりません。ZIPをダブルクリックで解凍して、中のCSVを選んでください');
+        const text = new TextDecoder('utf-8').decode(ent.content instanceof Uint8Array ? ent.content : new Uint8Array(ent.content));
+        BOOK = null; $('imSheetWrap').classList.add('hide');
+        GRID = Papa.parse(text.replace(/^\uFEFF/, ''), { skipEmptyLines: true }).data; setupGrid(); }
+      else if (/\.csv$/i.test(f.name)) { BOOK = null; $('imSheetWrap').classList.add('hide');
         GRID = await new Promise((ok, ng) => Papa.parse(f, { skipEmptyLines: true, complete: r => ok(r.data), error: ng })); setupGrid(); }
       else { await loadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
         BOOK = XLSX.read(await f.arrayBuffer(), { type: 'array' });
@@ -1086,6 +1094,7 @@ function viewImport() {
       if (r.some(v => AL.n.includes(v)) && r.some(v => AL.ph.includes(v))) { h = i; break; } }
     $('imHead').innerHTML = '<option value="-1">見出しなし（1行目からデータ）</option>' + GRID.slice(0, 10).map((r, i) => '<option value="' + i + '">' + (i + 1) + '行目：' + esc(r.slice(0, 4).map(norm).join(' / ').slice(0, 40)) + '</option>').join('');
     $('imHead').value = String(h); $('imHeadWrap').classList.remove('hide'); $('imHead').onchange = drawMap; drawMap();
+    $('imOut').innerHTML = '<span style="color:#06703f">読み込みました（' + Math.max(0, GRID.length - (h + 1)).toLocaleString() + '行）。列の対応を確認して「内容を確認する」を押してください。</span>';
   }
   function guess(cols, data) {
     const m = {};
