@@ -1053,7 +1053,7 @@ function viewImport() {
   document.querySelectorAll('[data-ren]').forEach(b => b.onclick = async () => { const l = LISTS.find(x => x.id === b.dataset.ren); const nm = (prompt('新しいリスト名', l.name) || '').trim();
     if (!nm || nm === l.name) return; if (LISTS.some(x => x.name === nm)) { toast('同じ名前のリストがあります'); return; }
     try { await rpc('create_list', { p_id: l.id, p_name: nm }); const { data } = await sb.from('lists').select('*').order('sort'); LISTS = data || []; toast('リスト名を変更しました'); viewImport(); } catch (e) { toast(e.message); } });
-  let BOOK = null, GRID = [], rows = null, CREATED = null;
+  let BOOK = null, GRID = [], rows = null, CREATED = null, RUN = null;
   const FIELDS = [['n', '店名', true], ['ph', '電話番号', true], ['a', '住所'], ['pf', '都道府県'], ['c', '市区町村'], ['t', '業種・ジャンル'], ['p', '優先度'], ['k', '店舗ID'], ['l', 'リード種別'], ['b', '接触禁止フラグ'], ['tb', '食べログID'], ['sn', '最寄り駅'], ['st', '最寄り駅（詳しく）']];
   const AL = { k: ['ext_id', 'lead_id', 'id', '店舗id', 'key'], pf: ['prefecture', 'pref', '都道府県'], p: ['priority', '優先度', 'ランク'], t: ['store_type', '業態', '業種', '種別', 'ジャンル', 'カテゴリ', 'カテゴリー'], l: ['lead_type', 'lead', 'リード'],
     n: ['store_name', 'name', '店名', '飲食店名', '店舗名', '屋号', '店舗'], a: ['address', '住所', '所在地'], ph: ['phone', 'store_phone_number', '電話番号', 'tel', '電話', 'ｔｅｌ', 'ＴＥＬ'], b: ['do_not_contact_flag', '接触禁止'], c: ['city', '市区町村', '市区', '所在地（区）', '所在地(区)', '区'], tb: ['tabelog_id', '食べログid'], sn: ['station_name', '最寄り駅', '最寄駅'], st: ['station', '最寄り駅（詳しく）'] };
@@ -1163,19 +1163,25 @@ function viewImport() {
     else if (list === '__new') { const nm = $('imNew').value.trim(); if (!nm) { toast('新しいリストの名前を入れてください'); $('imNew').focus(); return; }
       if (LISTS.some(l => l.name === nm)) { toast('同じ名前のリストがあります'); return; }
       list = 'ext' + Date.now().toString(36); try { await rpc('create_list', { p_id: list, p_name: nm }); CREATED = list; } catch (e) { toast(e.message); return; } }
-    go.disabled = true; $('imChk').disabled = true; const imp = crypto.randomUUID(), CH = 2000; prog.classList.remove('hide'); IMPORTING = true;
-    try { for (let i = 0; i < rows.length; i += CH) {
-        let tries = 0;
-        while (true) { try { await rpc('import_stores', { p_list: list, p_import: imp, p_rows: rows.slice(i, i + CH) }); break; }
-          catch (e) { if (++tries >= 3) throw e; await new Promise(r => setTimeout(r, 2000 * tries)); } }
-        prog.firstChild.style.width = Math.min(100, (i + CH) / rows.length * 100) + '%';
-        out.textContent = Math.min(rows.length, i + CH).toLocaleString() + ' / ' + rows.length.toLocaleString() + ' 件 送信済み（このタブを閉じずにお待ちください。他の画面に移っても続きます）'; }
+    go.disabled = true; $('imChk').disabled = true; prog.classList.remove('hide'); IMPORTING = true;
+    // 途中で止まったときは、止まった所から続ける（同じ取込IDを使い回す）
+    if (!RUN || RUN.list !== list || RUN.rows !== rows) RUN = { list, rows, imp: crypto.randomUUID(), pos: 0, ch: 800 };
+    const imp = RUN.imp;
+    try { while (RUN.pos < rows.length) {
+        const part = rows.slice(RUN.pos, RUN.pos + RUN.ch); let tries = 0;
+        while (true) { try { await rpc('import_stores', { p_list: list, p_import: imp, p_rows: part }); break; }
+          catch (e) {
+            if (/timeout|canceling/i.test(e.message) && RUN.ch > 100) { RUN.ch = Math.max(100, Math.floor(RUN.ch / 2)); part.length = Math.min(part.length, RUN.ch); continue; }   // 重いときは小分けにする
+            if (++tries >= 4) throw e; await new Promise(r => setTimeout(r, 2000 * tries)); } }
+        RUN.pos += part.length;
+        prog.firstChild.style.width = Math.min(100, RUN.pos / rows.length * 100) + '%';
+        out.textContent = RUN.pos.toLocaleString() + ' / ' + rows.length.toLocaleString() + ' 件 送信済み（このタブを閉じずにお待ちください。他の画面に移っても続きます）'; }
       const r = await rpc('finalize_import', { p_list: list, p_import: imp, p_deactivate: off });
       const { data: lists } = await sb.from('lists').select('*').order('sort'); LISTS = lists || [];
       const ln = (LISTS.find(l => l.id === list) || {}).name || '';
       out.innerHTML = '<b style="color:#06703f">取込完了</b>：「' + esc(ln) + '」に ' + Number(r.total).toLocaleString() + '件' + (r.deactivated ? '（' + r.deactivated + '件を一覧から外しました）' : '') + '<br>架電画面の「リスト」で「' + esc(ln) + '」を選ぶとかけられます。';
       toast('リストの取込が完了しました（' + Number(r.total).toLocaleString() + '件）', 5000);
-    } catch (err) { out.innerHTML = '<span style="color:#c62828">失敗：' + esc(err.message) + '（もう一度「取込開始」を押すと上書きで取り込み直します）</span>'; go.disabled = false; toast('リストの取込が途中で止まりました', 5000);
+    } catch (err) { out.innerHTML = '<span style="color:#c62828">止まりました：' + esc(err.message) + '（もう一度「取込開始」を押すと、止まった所から続けます）</span>'; go.disabled = false; toast('リストの取込が途中で止まりました', 5000);
       if ($('imList').value === '__new') { const { data: lists } = await sb.from('lists').select('*').order('sort'); LISTS = lists || []; } }
     finally { IMPORTING = false; $('imChk').disabled = false; } }
 }
