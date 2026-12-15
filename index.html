@@ -379,7 +379,7 @@ const dchip = (d, k, label) => { const v = dval(d, k); return '<span class="dchi
 const gText = d => d.g_rating ? '<span style="color:#b26a00">★</span>' + Number(d.g_rating).toFixed(1) + ' <span class="muted">(' + (d.g_count || 0) + ')</span>' : '<span class="muted">—</span>';
 
 /* ================= 架電画面 ================= */
-const F = Object.assign({ pref: '', city: '', p: '', q: '', fresh: true, noUe: false, g100: false, noBan: true }, LS.get('call_filters', {}));
+const F = Object.assign({ pref: '', city: '', st: '', p: '', q: '', fresh: true, noUe: false, g100: false, noBan: true }, LS.get('call_filters', {}));
 let loaded = 0, total = 0, loading = false, reqId = 0, SEL = null, SHEET_ID = null;
 let AUTO_NEXT = LS.get('auto_next', true), DIAL = LS.get('dial_mode', 'tel');
 
@@ -390,6 +390,7 @@ async function viewCall() {
     + (LISTS.length > 1 ? '<label class="sel">リスト<select id="fList">' + LISTS.map(l => '<option value="' + esc(l.id) + '">' + esc(l.name) + '（' + Number(l.row_count).toLocaleString() + '）</option>').join('') + '</select></label>' : '')
     + '<label class="sel">都道府県<select id="fPref"></select></label>'
     + '<label class="sel">市区町村<select id="fCity"><option value="">すべて</option></select></label>'
+    + '<label class="sel">最寄り駅<select id="fSt"><option value="">すべて</option></select></label>'
     + '<span class="seg" id="fP"></span>'
     + '<label class="search">' + SEARCH_SVG + '<input id="fQ" type="search" placeholder="店名・住所・電話番号で検索"></label>'
     + '<button class="chip" data-f="fresh">未架電・かけられる店</button>'
@@ -402,7 +403,7 @@ async function viewCall() {
     + '<aside class="detail card" id="detail"><div class="muted" style="padding:30px 16px;text-align:center">左の一覧から店舗を選んでください</div></aside></div>'
     + '</div>';
   $('fQ').value = F.q;
-  if ($('fList')) { $('fList').value = CUR; $('fList').onchange = e => { CUR = e.target.value; localStorage.setItem('cur_list', CUR); F.p = ''; F.city = ''; saveF(); subscribe(); viewCall(); }; }
+  if ($('fList')) { $('fList').value = CUR; $('fList').onchange = e => { CUR = e.target.value; localStorage.setItem('cur_list', CUR); F.p = ''; F.city = ''; F.st = ''; saveF(); subscribe(); viewCall(); }; }
   rpc('list_priorities', { p_list: CUR }).catch(() => []).then(ps => { let P = ps.map(x => x.priority).filter(Boolean); if (!$('fP')) return;
     if (!P.every(x => /^P\d$/.test(x))) P = [];   // 外部リスト（A/B/S など）は優先度ボタンを出さない（リスト名で選ぶ）
     if (F.p && !P.includes(F.p)) { F.p = ''; saveF(); }
@@ -419,9 +420,10 @@ async function viewCall() {
   if (!prefs.find(p => p.pref === F.pref)) F.pref = (prefs.find(p => p.pref === '東京都') || prefs[0]).pref;
   $('fPref').innerHTML = prefs.map(p => '<option value="' + esc(p.pref) + '">' + esc(p.pref || '都道府県不明') + '（' + Number(p.n).toLocaleString() + '）</option>').join('');
   $('fPref').value = F.pref;
-  $('fPref').onchange = async e => { F.pref = e.target.value; F.city = ''; saveF(); await loadCities(); reload(); };
-  $('fCity').onchange = e => { F.city = e.target.value; saveF(); reload(); };
-  await loadCities();
+  $('fPref').onchange = async e => { F.pref = e.target.value; F.city = ''; F.st = ''; saveF(); await loadCities(); await loadStations(); reload(); };
+  $('fCity').onchange = async e => { F.city = e.target.value; F.st = ''; saveF(); await loadStations(); reload(); };
+  $('fSt').onchange = e => { F.st = e.target.value; saveF(); reload(); };
+  await loadCities(); await loadStations();
   reload();
 }
 function paintSeg() { document.querySelectorAll('#fP button').forEach(b => b.classList.toggle('on', b.dataset.p === F.p)); }
@@ -432,9 +434,17 @@ async function loadCities() {
   if (!cs.find(c => c.city === F.city)) F.city = '';
   $('fCity').value = F.city;
 }
+async function loadStations() {
+  const ss = await rpc('list_stations', { p_list: CUR, p_pref: F.pref, p_city: F.city || null }).catch(() => []);
+  $('fSt').innerHTML = '<option value="">すべて</option>' + ss.filter(x => x.station_name).map(x => '<option value="' + esc(x.station_name) + '">' + esc(x.station_name) + '（' + Number(x.n).toLocaleString() + '）</option>').join('');
+  if (!ss.find(x => x.station_name === F.st)) F.st = '';
+  $('fSt').value = F.st;
+  $('fSt').closest('label').classList.toggle('hide', !ss.some(x => x.station_name));
+}
 function buildQuery(from, withCount) {
   let q = sb.from('store_view').select('*', withCount ? { count: 'exact' } : {}).eq('list_id', CUR).eq('pref', F.pref);
   if (F.city) q = q.eq('city', F.city);
+  if (F.st) q = q.eq('station_name', F.st);
   if (F.p) q = q.eq('priority', F.p);
   if (F.fresh) q = q.eq('block', '').is('status', null);
   if (F.noUe) q = q.eq('uber', false);
@@ -741,7 +751,7 @@ async function calSync(d, interactive) {
 
 /* ================= 案件一覧 ================= */
 let LEAD_ITEMS = new Map();
-const LT = { tab: 'recall', user: null, org: null, pref: '', q: '', list: '' };
+const LT = { tab: 'recall', user: null, org: null, pref: '', q: '', list: '', st: '' };
 const LEAD_TABS = [
   ['recall', '再架電', '#1f4fb5'], ['mikomi', '見込', '#06703f'], ['a1', 'アポ（固定費提案OK）', '#6a35c2'], ['a2', 'アポ（固定費未提案）', '#5a2aa8'],
   ['absent', '不在（留守）', '#b26a00'], ['conn', '通電', '#1f6fb5'], ['ng', 'NG', '#c62828'], ['all', 'すべて', '#18202e'], ['hidden', '外した案件', '#5d6877']
@@ -759,7 +769,7 @@ async function viewLeads() {
   $('views').innerHTML = '<div class="wrap"><div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin-bottom:12px"><div style="flex:1 1 300px"><h1 style="margin:0;font-size:22px" id="ldTitle">案件一覧</h1><div class="muted" style="font-size:13px">' + (G ? 'メンバーが結果を付けた店を、結果ごと・メンバーごとに取り出せます' : '自分が結果を付けた店を、結果ごとに取り出せます') + '</div></div>'
     + (G ? '<div class="filters" style="margin:0">' + orgSel + memSel + '</div>' : '') + '</div>'
     + '<div class="kpis" id="ldTabs" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr))"></div>'
-    + '<div class="filters">' + (LISTS.length > 1 ? '<label class="sel">リスト<select id="ldList"><option value="">すべてのリスト</option>' + LISTS.map(l => '<option value="' + esc(l.id) + '">' + esc(l.name) + '</option>').join('') + '</select></label>' : '') + '<label class="sel">都道府県<select id="ldPref"><option value="">すべて</option></select></label><label class="search">' + SEARCH_SVG + '<input id="ldQ" type="search" placeholder="店名・電話番号で検索"></label>'
+    + '<div class="filters">' + (LISTS.length > 1 ? '<label class="sel">リスト<select id="ldList"><option value="">すべてのリスト</option>' + LISTS.map(l => '<option value="' + esc(l.id) + '">' + esc(l.name) + '</option>').join('') + '</select></label>' : '') + '<label class="sel">都道府県<select id="ldPref"><option value="">すべて</option></select></label><label class="sel">最寄り駅<select id="ldSt"><option value="">すべて</option></select></label><label class="search">' + SEARCH_SVG + '<input id="ldQ" type="search" placeholder="店名・電話番号で検索"></label>'
     + (G ? '<button class="btn sub sm" id="ldCsv" style="align-self:center">この一覧をCSVで保存</button>' : '') + '</div>'
     + '<div class="card" style="overflow:hidden"><div class="scroll"><table class="tbl" style="min-width:1100px"><thead><tr><th>再架電日時</th><th>結果</th><th>店名</th><th>エリア</th><th>オーナー・担当者</th><th>メモ</th><th>結果を付けた日時</th>' + (G && !LT.user ? '<th>メンバー</th>' : '') + '<th class="r">回数</th><th></th></tr></thead><tbody id="ldRows"></tbody></table></div><div class="muted" id="ldMore" style="padding:10px 12px;font-size:12px"></div></div></div>';
   if ($('ldOrg')) { $('ldOrg').value = LT.org || ''; $('ldOrg').onchange = e => { LT.org = e.target.value; LT.user = ''; viewLeads(); }; }
@@ -768,7 +778,8 @@ async function viewLeads() {
   if ($('ldCsv')) $('ldCsv').onclick = leadCsv;
   const prefs = LT.list ? await rpc('list_prefs', { p_list: LT.list }).catch(() => []) : PREFS.map(p => ({ pref: p }));
   $('ldPref').innerHTML = '<option value="">すべて</option>' + prefs.map(p => '<option>' + esc(p.pref) + '</option>').join(''); $('ldPref').value = LT.pref;
-  $('ldPref').onchange = e => { LT.pref = e.target.value; leadLoad(); };
+  $('ldPref').onchange = e => { LT.pref = e.target.value; LT.st = ''; leadLoad(); };
+  $('ldSt').onchange = e => { LT.st = e.target.value; leadLoad(); };
   $('ldQ').value = LT.q; let qT; $('ldQ').oninput = e => { clearTimeout(qT); qT = setTimeout(() => { LT.q = e.target.value.trim(); leadLoad(); }, 350); };
   leadCounts(); leadLoad();
 }
@@ -782,8 +793,9 @@ async function leadCounts() {
   $('ldTabs').innerHTML = LEAD_TABS.map(([k, l, col]) => '<button class="kpi" data-t="' + k + '" style="text-align:left;border:2px solid ' + (LT.tab === k ? '#18202e' : 'var(--line)') + '"><div class="l" style="color:' + col + ';font-weight:800">' + l + '</div><div class="v num">' + (N[k] || 0) + '</div><div class="s">' + (SUB[k] || '') + '</div></button>').join('');
   $('ldTabs').querySelectorAll('[data-t]').forEach(b => b.onclick = () => { LT.tab = b.dataset.t; leadCounts(); leadLoad(); });
 }
-function leadQuery(limit) {
-  let q = sb.from('lead_view').select('*', { count: 'exact' });
+function leadQuery(limit, noSt) {
+  let q = sb.from('lead_view').select(noSt ? 'station_name' : '*', noSt ? {} : { count: 'exact' });
+  if (LT.st && !noSt) q = q.eq('station_name', LT.st);
   if (!isMaster()) q = q.eq('note_org', ME.org_id); else if (LT.org) q = q.eq('note_org', LT.org);
   if (!isMgr()) q = q.eq('last_user', ME.id); else if (LT.user) q = q.eq('last_user', LT.user);
   if (LT.list) q = q.eq('list_id', LT.list);
@@ -801,7 +813,16 @@ function leadQuery(limit) {
   return q.limit(limit);
 }
 const orgNameOf = id => (LD_ORGS.find(o => o.id === id) || {}).name || '';
+async function leadStations() {
+  const { data } = await leadQuery(5000, true); if (!data || !$('ldSt')) return;
+  const c = {}; data.forEach(d => { if (d.station_name) c[d.station_name] = (c[d.station_name] || 0) + 1; });
+  const ks = Object.keys(c).sort((a, b) => c[b] - c[a]);
+  if (LT.st && !c[LT.st]) ks.unshift(LT.st);
+  $('ldSt').innerHTML = '<option value="">すべて</option>' + ks.map(k => '<option value="' + esc(k) + '">' + esc(k) + '（' + (c[k] || 0) + '）</option>').join('');
+  $('ldSt').value = LT.st || '';
+}
 async function leadLoad() {
+  leadStations();
   const { data, error, count } = await leadQuery(300);
   if (!$('ldRows')) return;
   if (error) { $('ldRows').innerHTML = '<tr><td colspan="10">読み込みに失敗しました：' + esc(error.message) + '</td></tr>'; return; }
@@ -829,8 +850,8 @@ async function leadLoad() {
 }
 async function leadCsv() {
   const { data, error } = await leadQuery(10000); if (error) { toast(error.message); return; }
-  const rows = [['結果', '再架電日時', 'メンバー', '会社', 'リスト', '都道府県', '市区町村', '最寄り駅', '店名', '電話番号', 'オーナー・担当者', 'メモ', '結果を付けた日時', '架電回数']];
-  data.forEach(d => rows.push([d.last_status || '', d.recall_at ? new Date(d.recall_at).toLocaleString('ja-JP') : '', mname(d.last_user), orgNameOf(d.note_org) || (ORG ? ORG.name : ''), (LISTS.find(l => l.id === d.list_id) || {}).name || '', d.pref, d.city, d.station || '', d.name, fmtTel(d.phone), d.contact_name || '', memoShort(d.memo), d.last_at ? new Date(d.last_at).toLocaleString('ja-JP') : '', d.call_count || 0]));
+  const rows = [['結果', '再架電日時', 'メンバー', '会社', 'リスト', '都道府県', '市区町村', '最寄り駅', '最寄り駅（詳しく）', '店名', '電話番号', 'オーナー・担当者', 'メモ', '結果を付けた日時', '架電回数']];
+  data.forEach(d => rows.push([d.last_status || '', d.recall_at ? new Date(d.recall_at).toLocaleString('ja-JP') : '', mname(d.last_user), orgNameOf(d.note_org) || (ORG ? ORG.name : ''), (LISTS.find(l => l.id === d.list_id) || {}).name || '', d.pref, d.city, d.station_name || '', d.station || '', d.name, fmtTel(d.phone), d.contact_name || '', memoShort(d.memo), d.last_at ? new Date(d.last_at).toLocaleString('ja-JP') : '', d.call_count || 0]));
   dl('案件一覧_' + new Date().toISOString().slice(0, 10) + '.csv', toCsv(rows));
 }
 document.addEventListener('click', async e => {
@@ -1033,9 +1054,9 @@ function viewImport() {
     if (!nm || nm === l.name) return; if (LISTS.some(x => x.name === nm)) { toast('同じ名前のリストがあります'); return; }
     try { await rpc('create_list', { p_id: l.id, p_name: nm }); const { data } = await sb.from('lists').select('*').order('sort'); LISTS = data || []; toast('リスト名を変更しました'); viewImport(); } catch (e) { toast(e.message); } });
   let BOOK = null, GRID = [], rows = null, CREATED = null;
-  const FIELDS = [['n', '店名', true], ['ph', '電話番号', true], ['a', '住所'], ['pf', '都道府県'], ['c', '市区町村'], ['t', '業種・ジャンル'], ['p', '優先度'], ['k', '店舗ID'], ['l', 'リード種別'], ['b', '接触禁止フラグ'], ['tb', '食べログID']];
+  const FIELDS = [['n', '店名', true], ['ph', '電話番号', true], ['a', '住所'], ['pf', '都道府県'], ['c', '市区町村'], ['t', '業種・ジャンル'], ['p', '優先度'], ['k', '店舗ID'], ['l', 'リード種別'], ['b', '接触禁止フラグ'], ['tb', '食べログID'], ['sn', '最寄り駅'], ['st', '最寄り駅（詳しく）']];
   const AL = { k: ['ext_id', 'lead_id', 'id', '店舗id', 'key'], pf: ['prefecture', 'pref', '都道府県'], p: ['priority', '優先度', 'ランク'], t: ['store_type', '業態', '業種', '種別', 'ジャンル', 'カテゴリ', 'カテゴリー'], l: ['lead_type', 'lead', 'リード'],
-    n: ['store_name', 'name', '店名', '飲食店名', '店舗名', '屋号', '店舗'], a: ['address', '住所', '所在地'], ph: ['phone', 'store_phone_number', '電話番号', 'tel', '電話', 'ｔｅｌ', 'ＴＥＬ'], b: ['do_not_contact_flag', '接触禁止'], c: ['city', '市区町村', '市区', '所在地（区）', '所在地(区)', '区'], tb: ['tabelog_id', '食べログid'] };
+    n: ['store_name', 'name', '店名', '飲食店名', '店舗名', '屋号', '店舗'], a: ['address', '住所', '所在地'], ph: ['phone', 'store_phone_number', '電話番号', 'tel', '電話', 'ｔｅｌ', 'ＴＥＬ'], b: ['do_not_contact_flag', '接触禁止'], c: ['city', '市区町村', '市区', '所在地（区）', '所在地(区)', '区'], tb: ['tabelog_id', '食べログid'], sn: ['station_name', '最寄り駅', '最寄駅'], st: ['station', '最寄り駅（詳しく）'] };
   const norm = v => String(v == null ? '' : v).trim();
   const telOf = v => { let p = norm(v).replace(/\.0$/, '').replace(/[^\d]/g, ''); if (p && p[0] !== '0') p = '0' + p; return p; };
   const colName = i => { let s = '', n = i; do { s = String.fromCharCode(65 + n % 26) + s; n = Math.floor(n / 26) - 1; } while (n >= 0); return s; };
@@ -1109,7 +1130,8 @@ function viewImport() {
       if (!c) { const rest = a.startsWith(pf) ? a.slice(pf.length) : a; const mm = rest.match(/^(.+?市.+?区|.+?郡.+?[町村]|.+?[市区町村])/); c = mm ? mm[1] : ''; }
       const x = X.map(i => { const v = norm(r[i]); return v ? (cols[i].h || '列' + colName(i)) + '：' + v : ''; }).filter(Boolean).join('\n');
       rows.push({ k: (M.k != null && norm(r[M.k]).replace(/\.0$/, '')) || (ph + '|' + n), pf, c, p: M.p != null ? norm(r[M.p]) : '', t: M.t != null ? norm(r[M.t]) : '', l: M.l != null ? norm(r[M.l]) : '', n, a, ph,
-        b: M.b != null ? /^(1|true|要確認|○|あり|禁止)$/i.test(norm(r[M.b])) : false, tb: M.tb != null ? norm(r[M.tb]).replace(/\.0$/, '') : '', x }); });
+        b: M.b != null ? /^(1|true|要確認|○|あり|禁止)$/i.test(norm(r[M.b])) : false, tb: M.tb != null ? norm(r[M.tb]).replace(/\.0$/, '') : '',
+        sn: M.sn != null ? norm(r[M.sn]) : '', st: M.st != null ? norm(r[M.st]) : '', x }); });
     let dupOut = [];
     if ($('imDup').checked && rows.length) { $('imOut').textContent = 'ほかのリストとの重複を確認中…';
       const tgt = isNew() ? '__new' : $('imList').value;
