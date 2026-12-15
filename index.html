@@ -517,7 +517,7 @@ function openDetailSheet(d) { if (!d) return; SHEET_ID = d.id; openSheet(''); pa
 function paintDetail(host, d, inSheet) {
   const b = blockOf(d), M = isMaster();
   const telOff = b === '禁止' || b === '架電中' || (b === '他社対応中' && !M) || (b === 'NG' && !M);
-  const resOff = b === '架電中' || (b === '他社対応中' && !M) || (b === '禁止' && !M);
+  const resOff = b === '架電中' || (b === '他社対応中' && !M) || (b === '禁止' && !M && d.status_org !== ME.org_id);   // 自社が付けた禁止は変更できる
   const noteOff = b === '他社対応中' && !M;
   const [stt, sfg, sbg] = stateOf(d);
   const q = enc(d.name + ' ' + (d.pref || '') + (d.address || ''));
@@ -617,6 +617,7 @@ async function doCall(d) {
 async function doResult(d, v) {
   const val = (d.status === v && d.status_org === ME.org_id) ? '' : v;
   if (val === '禁止' && !confirm('「禁止」にすると全社でこの店に架電できなくなります。よろしいですか？')) return;
+  if (d.status === '禁止' && val && val !== '禁止' && !confirm('この店は「禁止」になっています。禁止を解除して「' + val + '」に変更しますか？\n（同じ電話番号の店の禁止も一緒に外れます）')) return;
   const r = await rpc('record_outcome', { p_store: d.id, p_outcome: val }).catch(e => ({ ok: false, reason: e.message }));
   if (!r.ok) { toast(reasonText(r)); await refetch(d.id); return; }
   toast(val ? '「' + val + '」を記録しました' : '結果を取り消しました', 1500);
