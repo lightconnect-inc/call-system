@@ -116,7 +116,7 @@ header.top{background:#141b28;color:#fff;padding:10px 20px;display:flex;flex-wra
       <a href="#stats" data-v="stats">自分の実績</a>
       <a href="#team" data-v="team" class="mgr">チーム管理</a>
       <a href="#members" data-v="members" class="mgr">メンバー管理</a>
-      <a href="#import" data-v="import" class="mst">リスト取込</a>
+      <a href="#import" data-v="import" class="imp">リスト取込</a>
     </nav>
     <div class="att" id="att">
       <span class="dot" id="attDot"></span>
@@ -218,6 +218,9 @@ const sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY,
 let ME = null, ORG = null, MEMBERS = {}, LISTS = [], CUR = (localStorage.getItem('cur_list') || 'zenkoku');
 const isMgr = () => ME && ME.role !== 'sales';
 const isMaster = () => ME && ME.role === 'master';
+const viewAll = () => ME && (ME.role === 'master' || (ME.role === 'agency_admin' && !!ME.perm_view_all));
+const canImport = () => ME && (ME.role === 'master' || (ME.role === 'agency_admin' && !!ME.perm_import));
+const myLists = () => isMaster() ? LISTS : LISTS.filter(l => l.owner_org && l.owner_org === ME.org_id);
 const mname = id => MEMBERS[id] ? MEMBERS[id].name : '';
 
 function toast(msg, ms = 2600) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), ms); }
@@ -279,6 +282,7 @@ async function boot() {
   $('uSub').textContent = (ORG ? ORG.name : '') + '・' + ROLE_JP[ME.role];
   document.querySelectorAll('.mgr').forEach(a => a.classList.toggle('hide', !isMgr()));
   document.querySelectorAll('.mst').forEach(a => a.classList.toggle('hide', !isMaster()));
+  document.querySelectorAll('.imp').forEach(a => a.classList.toggle('hide', !canImport()));
   showOnly('vApp');
   attRefresh(); setInterval(attRefresh, 60000);
   subscribe();
@@ -327,7 +331,7 @@ let VIEW = '';
 function route() {
   let v = (location.hash || '#call').slice(1);
   if (['team', 'members'].includes(v) && !isMgr()) v = 'call';
-  if (v === 'import' && !isMaster()) v = 'call';
+  if (v === 'import' && !canImport()) v = 'call';
   if (!['call', 'leads', 'stats', 'team', 'members', 'import'].includes(v)) v = 'call';
   VIEW = v;
   document.querySelectorAll('#nav a').forEach(a => a.classList.toggle('on', a.dataset.v === v));
@@ -882,7 +886,7 @@ function rangeOf(scope, f, t) {
 }
 const scopeSeg = (id, cur) => '<span class="seg" id="' + id + '">' + [['today', '今日'], ['week', '今週'], ['month', '今月'], ['range', '期間指定']].map(([v, l]) => '<button data-s="' + v + '" class="' + (cur === v ? 'on' : '') + '">' + l + '</button>').join('') + '</span>';
 async function viewStats() {
-  const mine = Object.values(MEMBERS).filter(m => isMaster() || m.org_id === ME.org_id).sort((a, b) => (a.sales_code || '').localeCompare(b.sales_code || ''));
+  const mine = Object.values(MEMBERS).filter(m => viewAll() || m.org_id === ME.org_id).sort((a, b) => (a.sales_code || '').localeCompare(b.sales_code || ''));
   $('views').innerHTML = '<div class="wrap"><div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin-bottom:12px"><div style="flex:1 1 300px"><h1 style="margin:0;font-size:22px" id="stTitle">自分の実績</h1><div class="muted" style="font-size:13px" id="stSub"></div></div>'
     + (isMgr() ? '<label class="sel">メンバー<select id="stUser"><option value="">自分</option>' + mine.filter(m => m.id !== ME.id).map(m => '<option value="' + m.id + '">' + esc(m.name) + '（' + esc(m.sales_code || '') + '）</option>').join('') + '</select></label>' : '')
     + scopeSeg('stScope', ST.scope) + '<span id="stRange" class="' + (ST.scope === 'range' ? '' : 'hide') + '" style="display:inline-flex;gap:4px;align-items:center"><input type="date" id="stF" class="inp" style="width:auto" value="' + ST.from + '">〜<input type="date" id="stT" class="inp" style="width:auto" value="' + ST.to + '"></span></div><div id="stBody" class="muted">集計中…</div></div>';
@@ -917,9 +921,9 @@ async function statsLoad() {
 /* ================= チーム管理 ================= */
 let TM = { scope: 'today', org: '', from: '', to: '' }, tmTimer = null;
 async function viewTeam() {
-  let orgs = []; if (isMaster()) { const { data } = await sb.from('orgs').select('id,name').order('created_at'); orgs = data || []; }
+  let orgs = []; if (viewAll()) { const { data } = await sb.from('orgs').select('id,name').order('created_at'); orgs = data || []; }
   $('views').innerHTML = '<div class="wrap"><div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin-bottom:12px"><div style="flex:1 1 320px"><h1 style="margin:0;font-size:22px" id="tmTitle">チーム管理</h1><div class="muted" style="font-size:13px" id="tmSub"></div></div>'
-    + (isMaster() ? '<label class="sel">会社<select id="tmOrg"><option value="">全社</option>' + orgs.map(o => '<option value="' + o.id + '">' + esc(o.name) + '</option>').join('') + '</select></label>' : '')
+    + (viewAll() ? '<label class="sel">会社<select id="tmOrg"><option value="">全社</option>' + orgs.map(o => '<option value="' + o.id + '">' + esc(o.name) + '</option>').join('') + '</select></label>' : '')
     + scopeSeg('tmScope', TM.scope) + '<span id="tmRange" class="' + (TM.scope === 'range' ? '' : 'hide') + '" style="display:inline-flex;gap:4px;align-items:center"><input type="date" id="tmF" class="inp" style="width:auto" value="' + TM.from + '">〜<input type="date" id="tmT" class="inp" style="width:auto" value="' + TM.to + '"></span>'
     + '<button class="btn sub sm" id="tmCsv">架電ログCSV</button><button class="btn sub sm" id="tmBan">禁止店舗CSV</button></div><div id="tmBody" class="muted">集計中…</div></div>';
   if ($('tmOrg')) { $('tmOrg').value = TM.org; $('tmOrg').onchange = e => { TM.org = e.target.value; teamLoad(); }; }
@@ -974,6 +978,7 @@ async function teamLoad() {
 }
 
 /* ================= メンバー管理 ================= */
+const permBtn = (m, k, label, on) => '<button class="btn sm ' + (on ? 'green' : 'sub') + '" title="' + (on ? '押すと外します' : '押すと付けます') + '" data-perm="' + m.id + ':' + k + ':' + (on ? 0 : 1) + '">' + (on ? '✓ ' : '') + label + '</button>';
 let adOrg = null;
 async function viewMembers() {
   $('views').innerHTML = '<div class="wrap"><h1 style="margin:0 0 12px;font-size:22px">メンバー管理</h1><div id="mbBody" class="muted">読み込み中…</div><div id="adOut"></div></div>';
@@ -987,9 +992,10 @@ async function viewMembers() {
     + orgs.map(o => '<tr><td>' + esc(o.name) + (o.is_master_org ? '（自社）' : '') + '</td><td class="num">' + esc(o.code) + '</td><td>' + (o.active ? '<b style="color:#06703f">利用中</b>' : '<b style="color:#c62828">停止</b>') + '</td><td class="r" style="white-space:nowrap"><button class="btn sub sm" data-org="' + o.id + '">' + (o.id === adOrg ? '表示中' : 'メンバーを見る') + '</button> '
       + (o.is_master_org ? '' : '<button class="btn sub sm" data-orgact="' + o.id + '" data-on="' + (o.active ? 0 : 1) + '">' + (o.active ? '停止' : '再開') + '</button>') + '</td></tr>').join('') + '</tbody></table></div>'
     + '<form class="filters" id="fOrg" style="margin-bottom:0"><label class="lbl" style="flex:1 1 220px">代理店名<input class="inp" id="oName" required maxlength="40" placeholder="株式会社〇〇"></label><label class="lbl" style="flex:0 1 150px">会社コード（英数）<input class="inp" id="oCode" required maxlength="6" placeholder="A01" style="text-transform:uppercase"></label><button class="btn" style="align-self:flex-end">代理店を追加</button></form></div>';
-  h += '<div class="card" style="padding:14px 16px"><div class="sec-title">' + esc(cur ? cur.name : '') + ' のメンバー</div><div class="scroll"><table class="tbl" style="min-width:760px"><thead><tr><th>氏名</th><th>コード</th><th>権限</th><th>メール</th><th>状態</th><th></th></tr></thead><tbody>'
+  h += '<div class="card" style="padding:14px 16px"><div class="sec-title">' + esc(cur ? cur.name : '') + ' のメンバー</div><div class="scroll"><table class="tbl" style="min-width:760px"><thead><tr><th>氏名</th><th>コード</th><th>権限</th><th>メール</th><th>状態</th>' + (M ? '<th>追加の権限</th>' : '') + '<th></th></tr></thead><tbody>'
     + (mem || []).map(m => { const ed = m.id !== ME.id && m.role !== 'master' && (M || (ME.role === 'agency_admin' && ['backoffice', 'sales'].includes(m.role)));
       return '<tr><td><b>' + esc(m.name) + '</b></td><td class="num">' + esc(m.sales_code || '') + '</td><td>' + ROLE_JP[m.role] + '</td><td>' + esc(m.email || '') + '</td><td>' + (m.active ? '<b style="color:#06703f">利用中</b>' : '<b style="color:#c62828">停止</b>') + (m.must_change_pw ? ' <span class="muted" style="font-size:11px">初回PW未変更</span>' : '') + '</td>'
+        + (M ? '<td style="white-space:nowrap">' + (m.role === 'agency_admin' ? permBtn(m, 'v', '全社の稼働を見る', m.perm_view_all) + ' ' + permBtn(m, 'i', 'リスト取込', m.perm_import) : '<span class="muted" style="font-size:11px">—</span>') + '</td>' : '')
         + '<td class="r" style="white-space:nowrap">' + (ed ? '<button class="btn sub sm" data-reset="' + m.id + '">PW再発行</button> <button class="btn sub sm" data-uact="' + m.id + '" data-on="' + (m.active ? 0 : 1) + '">' + (m.active ? '停止' : '再開') + '</button>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div>';
   if (canAdd && cur && cur.active) { const roles = M ? (cur.is_master_org ? ['sales', 'backoffice'] : ['agency_admin', 'backoffice', 'sales']) : ['sales', 'backoffice'];
     h += '<div class="sec-title" style="margin-top:16px">メンバーを発行（' + esc(cur.name) + '）</div><form class="filters" id="fMem" style="margin:0"><label class="lbl" style="flex:1 1 160px">氏名<input class="inp" id="mName" required maxlength="40"></label><label class="lbl" style="flex:1 1 220px">メールアドレス<input class="inp" id="mEmail" type="email" required></label>'
@@ -1008,6 +1014,11 @@ async function viewMembers() {
     $('tmplReset').onclick = () => { $('tmplText').value = DEFAULT_MEMO_TMPL; };
   }
   const B = $('mbBody');
+  B.querySelectorAll('[data-perm]').forEach(b => b.onclick = async () => { const [uid, k, on] = b.dataset.perm.split(':'), m = (mem || []).find(x => x.id === uid), turnOn = on === '1';
+    const label = k === 'v' ? '「全社の稼働を見る」' : '「リスト取込」';
+    if (!confirm(m.name + ' さんの' + label + 'を' + (turnOn ? '付けますか？' : '外しますか？（すぐに使えなくなります）'))) return;
+    try { await rpc('admin_set_perm', { p_user: uid, p_view_all: k === 'v' ? turnOn : null, p_import: k === 'i' ? turnOn : null }); toast(label + 'を' + (turnOn ? '付けました' : '外しました')); viewMembers(); }
+    catch (e) { toast(/function|schema cache/.test(e.message) ? 'データベースの更新（SQL）がまだです' : e.message); } });
   B.querySelectorAll('[data-org]').forEach(b => b.onclick = () => { adOrg = b.dataset.org; viewMembers(); });
   B.querySelectorAll('[data-orgact]').forEach(b => b.onclick = async () => { if (!confirm(b.dataset.on === '1' ? 'この会社を再開しますか？' : 'この会社を停止すると、所属メンバー全員がログインできなくなります。よろしいですか？')) return;
     try { await rpc('admin_set_org_active', { p_org: b.dataset.orgact, p_active: b.dataset.on === '1' }); viewMembers(); } catch (e) { toast(e.message); } });
@@ -1043,14 +1054,15 @@ const PREFS = ['北海道','青森県','岩手県','宮城県','秋田県','山�
 function viewImport() {
   const opt = l => '<option value="' + esc(l.id) + '">' + esc(l.name) + '（' + Number(l.row_count).toLocaleString() + '件）</option>';
   $('views').innerHTML = '<div class="wrap"><div class="card" style="padding:16px;max-width:980px"><h1 style="margin:0 0 8px;font-size:20px">リスト取込</h1>'
+    + (isMaster() ? '' : '<div style="font-size:13px;background:#fff7e6;border:1px solid #f5c26b;border-radius:8px;padding:8px 10px;margin-bottom:8px">代表の方は、<b>自社で作ったリスト</b>にだけ取り込めます（全国リストなどは変更できません）。取り込んだリストは架電画面で選べるようになります。</div>')
     + '<div class="muted" style="font-size:13px;line-height:1.7">CSV・Excel（.xlsx / .xlsm）を読み込めます。外部から届いたリストは「新しいリストを作る」で別のリストとして登録すると、架電画面でリストごとに選んでかけられます。<br>同じリストに同じ店（店名＋電話番号が同じ）をもう一度入れた場合は上書きになり、<b>これまでの架電結果・メモはそのまま残ります。</b></div>'
-    + '<div class="filters" style="margin-top:12px"><label class="sel">取込先<select id="imList">' + LISTS.map(opt).join('') + '<option value="__new">＋ 新しいリストを作る</option></select></label>'
+    + '<div class="filters" style="margin-top:12px"><label class="sel">取込先<select id="imList">' + myLists().map(opt).join('') + '<option value="__new">＋ 新しいリストを作る</option></select></label>'
     + '<label class="lbl hide" id="imNewWrap" style="flex:1 1 220px">新しいリストの名前<input class="inp" id="imNew" maxlength="30" placeholder="例：大阪フォー（外部）"></label></div>'
     + '<div class="filters"><input type="file" id="imFile" accept=".csv,.xlsx,.xlsm,.xls,.zip,text/csv"><label class="sel hide" id="imSheetWrap">シート<select id="imSheet"></select></label><label class="sel hide" id="imHeadWrap">見出しの行<select id="imHead"></select></label></div>'
     + '<div id="imMap"></div><div id="imOut" class="muted" style="font-size:13px;margin-top:8px"></div>'
     + '<div class="bar hide" id="imProg" style="height:10px;margin:10px 0"><i style="width:0;background:#0f9d63"></i></div></div>'
     + '<div class="card" style="padding:14px 16px;max-width:980px;margin-top:14px"><div class="sec-title">登録済みのリスト</div><div class="scroll"><table class="tbl"><thead><tr><th>リスト名</th><th class="r">件数</th><th>最終取込</th><th></th></tr></thead><tbody>'
-    + LISTS.map(l => '<tr><td><b>' + esc(l.name) + '</b></td><td class="r num">' + Number(l.row_count).toLocaleString() + '</td><td class="muted num">' + (l.updated_at ? esc(new Date(l.updated_at).toLocaleString('ja-JP')) : '') + '</td><td class="r"><button class="btn sub sm" data-ren="' + esc(l.id) + '">名前を変更</button></td></tr>').join('') + '</tbody></table></div></div></div>';
+    + myLists().map(l => '<tr><td><b>' + esc(l.name) + '</b></td><td class="r num">' + Number(l.row_count).toLocaleString() + '</td><td class="muted num">' + (l.updated_at ? esc(new Date(l.updated_at).toLocaleString('ja-JP')) : '') + '</td><td class="r"><button class="btn sub sm" data-ren="' + esc(l.id) + '">名前を変更</button></td></tr>').join('') + '</tbody></table></div></div></div>';
   document.querySelectorAll('[data-ren]').forEach(b => b.onclick = async () => { const l = LISTS.find(x => x.id === b.dataset.ren); const nm = (prompt('新しいリスト名', l.name) || '').trim();
     if (!nm || nm === l.name) return; if (LISTS.some(x => x.name === nm)) { toast('同じ名前のリストがあります'); return; }
     try { await rpc('create_list', { p_id: l.id, p_name: nm }); const { data } = await sb.from('lists').select('*').order('sort'); LISTS = data || []; toast('リスト名を変更しました'); viewImport(); } catch (e) { toast(e.message); } });
@@ -1063,7 +1075,7 @@ function viewImport() {
   const colName = i => { let s = '', n = i; do { s = String.fromCharCode(65 + n % 26) + s; n = Math.floor(n / 26) - 1; } while (n >= 0); return s; };
   const isNew = () => $('imList').value === '__new';
   $('imList').onchange = () => { $('imNewWrap').classList.toggle('hide', !isNew()); if (rows) $('imOut').innerHTML = ''; if (GRID.length) drawMap(); };
-  if (!LISTS.length) { $('imList').value = '__new'; $('imNewWrap').classList.remove('hide'); }
+  if (!myLists().length) { $('imList').value = '__new'; $('imNewWrap').classList.remove('hide'); }
 
   $('imFile').onchange = async e => {
     const f = e.target.files[0]; if (!f) return; rows = null; $('imMap').innerHTML = ''; $('imOut').textContent = '読み込み中…（大きいファイルは数十秒かかります）';
